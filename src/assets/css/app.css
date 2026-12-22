@@ -467,6 +467,15 @@ html[data-theme="light"] .theme-icon--moon {
   height: 19px;
 }
 
+/* En pantallas táctiles el objetivo mínimo de un botón de icono son 44x44 px
+   (en el móvil son el botón de menú y el de cerrar la barra lateral). */
+@media (pointer: coarse) {
+  .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 .sidebar-collapse,
 .sidebar-close,
 .menu-toggle {
@@ -727,6 +736,7 @@ html[data-theme="light"] .theme-icon--moon {
 }
 
 .drop-zone {
+  position: relative;
   min-height: 218px;
   padding: 26px 18px;
   display: flex;
@@ -749,6 +759,14 @@ html[data-theme="light"] .theme-icon--moon {
 
 .drop-zone.is-dragging {
   transform: translateY(-2px);
+}
+
+/* El input de ficheros está recortado a 1 px: el foco de teclado tiene que
+   verse en la zona que lo envuelve. */
+.drop-zone:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .drop-zone input {
