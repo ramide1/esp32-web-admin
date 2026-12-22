@@ -1,5 +1,7 @@
 #include "modules/module_runtime.h"
 
+#include "app_config.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -29,6 +31,10 @@ constexpr char tag[] = "module-rt";
 using JsonPointer = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
 
 constexpr std::size_t maximum_parameters_bytes = 16384;
+// Un script es un parametro mas: el limite del cuerpo de la peticion manda.
+constexpr std::size_t maximum_script_bytes = maximum_parameters_bytes;
+// Tope de ejecucion de un script: mas tiempo solo bloquea el servidor HTTP.
+constexpr std::uint32_t maximum_script_timeout_ms = 30000;
 constexpr std::size_t maximum_storage_file_bytes = 32768;
 constexpr std::size_t maximum_in_memory_response_bytes = 65536;
 constexpr std::size_t maximum_request_headers = 8;
@@ -43,6 +49,7 @@ const char* const supported_actions[] = {
     "storage.list", "storage.read", "storage.write", "storage.delete",
     "http.request",  "metrics.read", "schedule.list", "log.write",
     "bluetooth.status", "camera.discover", "camera.rtsp_probe", "camera.capture",
+    "script.run",
 };
 
 std::string to_lower(std::string value) {
@@ -393,7 +400,8 @@ ModuleRuntime::ModuleRuntime(ModuleCatalog& catalog, ModuleService& modules,
                              FileSystemService& storage, SystemMetrics& metrics,
                              scheduler::SchedulerService& scheduler,
                              bluetooth::BluetoothService& bluetooth,
-                             camera::CameraService& camera, SectionStore& sections)
+                             camera::CameraService& camera, SectionStore& sections,
+                             scripting::QuickJsService& scripting)
     : catalog_(catalog),
       modules_(modules),
       storage_(storage),
@@ -401,7 +409,8 @@ ModuleRuntime::ModuleRuntime(ModuleCatalog& catalog, ModuleService& modules,
       scheduler_(scheduler),
       bluetooth_(bluetooth),
       camera_(camera),
-      sections_(sections) {}
+      sections_(sections),
+      scripting_(scripting) {}
 
 const char* const* ModuleRuntime::actions(std::size_t& count) {
     count = sizeof(supported_actions) / sizeof(supported_actions[0]);
@@ -451,6 +460,9 @@ InvokeResult ModuleRuntime::invoke(const std::string& module_id, const std::stri
     const bool needs_log = action.rfind("log.", 0) == 0;
     const bool needs_bluetooth = action.rfind("bluetooth.", 0) == 0;
     const bool needs_camera = action.rfind("camera.", 0) == 0;
+    // Un script no necesita permiso propio: el puente solo deja pedir las
+    // acciones que el manifiesto ya permite, y cada una se comprueba alli.
+    const bool needs_script = action == "script.run";
 
     // La accion tiene que existir: si no, se informa antes de mirar los
     // permisos o los parametros.
@@ -472,7 +484,7 @@ InvokeResult ModuleRuntime::invoke(const std::string& module_id, const std::stri
                            (needs_schedule && module->permissions.schedule) ||
                            (needs_log && module->permissions.log) ||
                            (needs_bluetooth && module->permissions.bluetooth) ||
-                           (needs_camera && module->permissions.camera);
+                           (needs_camera && module->permissions.camera) || needs_script;
     if (!permitted) {
         return failure(InvokeStatus::PermissionDenied, "module_permission_denied",
                        "El módulo no declara el permiso necesario para esta acción");
@@ -495,6 +507,9 @@ InvokeResult ModuleRuntime::invoke(const std::string& module_id, const std::stri
     }
     if (needs_camera) {
         return invoke_camera(*module, action, params.get());
+    }
+    if (needs_script) {
+        return invoke_script(*module, params.get());
     }
     return invoke_log(*module, action, params.get());
 }
@@ -1488,6 +1503,67 @@ InvokeResult ModuleRuntime::invoke_log(const InstalledModule& module, const std:
     JsonPointer root(cJSON_CreateObject(), &cJSON_Delete);
     cJSON_AddBoolToObject(root.get(), "written", true);
     return success_with(serialize(root.get()));
+}
+
+InvokeResult ModuleRuntime::invoke_script(const InstalledModule& module, const cJSON* params) {
+    if (!config::quickjs_enabled) {
+        return failure(InvokeStatus::Failed, "script_disabled",
+                       "Este firmware no incluye el runtime de scripts (QUICKJS_ENABLED)");
+    }
+    const std::optional<std::string> source = json_string(params, "source");
+    if (!source.has_value() || source->empty()) {
+        return failure(InvokeStatus::InvalidParameters, "invalid_parameters",
+                       "Falta el parámetro 'source' con el código del script");
+    }
+    if (source->size() > maximum_script_bytes) {
+        return failure(InvokeStatus::InvalidParameters, "invalid_parameters",
+                       "El script es demasiado largo");
+    }
+
+    scripting::QuickJsService::Quota quota;
+    const cJSON* timeout = cJSON_GetObjectItemCaseSensitive(params, "timeout_ms");
+    if (cJSON_IsNumber(timeout) && timeout->valuedouble > 0) {
+        const double requested = timeout->valuedouble;
+        quota.timeout_ms = static_cast<std::uint32_t>(
+            requested > maximum_script_timeout_ms ? maximum_script_timeout_ms : requested);
+    }
+
+    // Puente del script al firmware: solo las acciones que un modulo puede
+    // pedir, cada una con los permisos de su manifiesto (invoke las vuelve a
+    // comprobar) y nunca script.run (no se anidan scripts).
+    static const char* const bridged_actions[] = {
+        "storage.list", "storage.read",   "storage.write", "storage.delete",
+        "http.request", "metrics.read",   "schedule.list", "log.write",
+        "bluetooth.status", "camera.discover", "camera.rtsp_probe", "camera.capture",
+    };
+    const std::string module_id = module.id;
+    const auto host = [this, module_id](const std::string& action,
+                                        const std::string& params_json) -> std::string {
+        bool known = false;
+        for (const char* candidate : bridged_actions) {
+            if (action == candidate) {
+                known = true;
+                break;
+            }
+        }
+        if (!known) {
+            return "{\"error\":\"unknown_action\"}";
+        }
+        const InvokeResult result = invoke(module_id, action, params_json);
+        if (result.status != InvokeStatus::Ok) {
+            JsonPointer error(cJSON_CreateObject(), &cJSON_Delete);
+            cJSON_AddStringToObject(error.get(), "error", result.error_code.c_str());
+            cJSON_AddStringToObject(error.get(), "message", result.error_message.c_str());
+            return serialize(error.get());
+        }
+        return result.data.empty() ? "null" : result.data;
+    };
+
+    const scripting::QuickJsService::Result result = scripting_.eval(*source, quota, host);
+    if (!result.ok) {
+        return failure(InvokeStatus::Failed, "script_error", result.error);
+    }
+    return success_with(result.value);
 }
 
 }  // namespace esp_admin::modules

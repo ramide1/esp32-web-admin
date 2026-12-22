@@ -17,6 +17,7 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "scheduler/scheduler_service.h"
+#include "scripting/quickjs_service.h"
 #include "settings/settings_service.h"
 #include "storage/filesystem_service.h"
 #include "system/system_metrics.h"
@@ -69,12 +70,14 @@ extern "C" void app_main() {
     static esp_admin::scheduler::SchedulerService scheduler_service(module_service);
     static esp_admin::modules::ModuleCatalog module_catalog(storage_service);
     static esp_admin::modules::SectionStore section_store;
+    static esp_admin::scripting::QuickJsService scripting_service;
     static esp_admin::bluetooth::BluetoothService bluetooth_service(storage_service);
     static esp_admin::camera::CameraService camera_service(storage_service);
     static esp_admin::modules::ModuleRuntime module_runtime(module_catalog, module_service,
                                                             storage_service, metrics_service,
                                                             scheduler_service, bluetooth_service,
-                                                            camera_service, section_store);
+                                                            camera_service, section_store,
+                                                            scripting_service);
     static esp_admin::terminal::TerminalService terminal_service(
         metrics_service, storage_service, module_service, scheduler_service,
         settings_service);
