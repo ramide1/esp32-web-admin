@@ -5209,6 +5209,208 @@
       return `avc1.${hex(sps[1])}${hex(sps[2])}${hex(sps[3])}`;
     }
 
+    // Empaquetado MP4 de un solo fotograma --------------------------------
+    // WebCodecs solo existe en contextos seguros (HTTPS o localhost), pero el
+    // decodificador nativo de <video> no tiene esa restriccion. Para que la
+    // vista previa funcione por HTTP en la red local se empaqueta el
+    // fotograma (SPS, PPS e IDR) como un MP4 de una sola muestra.
+
+    function concatenateBytes(parts) {
+      let total = 0;
+      for (const part of parts) total += part.length;
+      const output = new Uint8Array(total);
+      let offset = 0;
+      for (const part of parts) {
+        output.set(part, offset);
+        offset += part.length;
+      }
+      return output;
+    }
+
+    function uint16(value) {
+      return Uint8Array.from([(value >> 8) & 0xff, value & 0xff]);
+    }
+
+    function uint32(value) {
+      return Uint8Array.from([
+        (value >>> 24) & 0xff,
+        (value >> 16) & 0xff,
+        (value >> 8) & 0xff,
+        value & 0xff,
+      ]);
+    }
+
+    function mp4Box(type, ...parts) {
+      const payload = concatenateBytes(parts);
+      return concatenateBytes([
+        uint32(payload.length + 8),
+        new TextEncoder().encode(type),
+        payload,
+      ]);
+    }
+
+    function mp4FullBox(type, version, flags, ...parts) {
+      return mp4Box(
+        type,
+        Uint8Array.from([
+          version,
+          (flags >> 16) & 0xff,
+          (flags >> 8) & 0xff,
+          flags & 0xff,
+        ]),
+        ...parts,
+      );
+    }
+
+    // MP4 minimo (ftyp + moov + mdat) con el IDR como unica muestra.
+    function buildSingleFrameMp4(sps, pps, slices, width, height) {
+      const displayWidth = width > 0 ? width : 640;
+      const displayHeight = height > 0 ? height : 360;
+
+      let sampleSize = 0;
+      for (const slice of slices) sampleSize += slice.length + 4;
+      const sample = new Uint8Array(sampleSize);
+      let writeOffset = 0;
+      for (const slice of slices) {
+        sample[writeOffset++] = (slice.length >> 24) & 0xff;
+        sample[writeOffset++] = (slice.length >> 16) & 0xff;
+        sample[writeOffset++] = (slice.length >> 8) & 0xff;
+        sample[writeOffset++] = slice.length & 0xff;
+        sample.set(slice, writeOffset);
+        writeOffset += slice.length;
+      }
+
+      const avc1 = mp4Box(
+        "avc1",
+        new Uint8Array(6), // reserved
+        uint16(1), // data_reference_index
+        uint16(0), uint16(0), uint32(0), uint32(0), uint32(0),
+        uint16(displayWidth), uint16(displayHeight),
+        uint32(0x00480000), uint32(0x00480000), // 72 ppp
+        uint32(0),
+        uint16(1), // frame_count
+        new Uint8Array(32), // compressorname
+        uint16(0x0018), // depth
+        uint16(0xffff), // pre_defined
+        mp4Box("avcC", buildAvcC(sps, pps)),
+      );
+
+      const matrix = concatenateBytes([
+        uint32(0x00010000), uint32(0), uint32(0),
+        uint32(0), uint32(0x00010000), uint32(0),
+        uint32(0), uint32(0), uint32(0x40000000),
+      ]);
+      const timescale = 1000;
+      // Una hora de duracion: el fotograma se queda a la vista sin llegar al
+      // final de la reproduccion.
+      const duration = 3600000;
+
+      const ftyp = mp4Box(
+        "ftyp",
+        new TextEncoder().encode("isom"),
+        uint32(512),
+        new TextEncoder().encode("isomiso2avc1mp41"),
+      );
+      const mvhd = mp4FullBox(
+        "mvhd", 0, 0,
+        uint32(0), uint32(0), uint32(timescale), uint32(duration),
+        uint32(0x00010000), uint16(0x0100), uint16(0), uint32(0), uint32(0),
+        matrix, new Uint8Array(24), uint32(2),
+      );
+      const tkhd = mp4FullBox(
+        "tkhd", 0, 3,
+        uint32(0), uint32(0), uint32(1), uint32(0), uint32(duration),
+        uint32(0), uint32(0), uint16(0), uint16(0), uint16(0), uint16(0),
+        matrix, uint32(displayWidth * 65536), uint32(displayHeight * 65536),
+      );
+      const mdhd = mp4FullBox(
+        "mdhd", 0, 0,
+        uint32(0), uint32(0), uint32(timescale), uint32(duration),
+        uint16(0x55c4), uint16(0), // idioma "und"
+      );
+      const hdlr = mp4FullBox(
+        "hdlr", 0, 0,
+        uint32(0), new TextEncoder().encode("vide"), new Uint8Array(12),
+        new TextEncoder().encode("VideoHandler\0"),
+      );
+      const vmhd = mp4FullBox("vmhd", 0, 1, uint16(0), uint16(0), uint16(0), uint16(0));
+      const dinf = mp4Box("dinf", mp4FullBox("dref", 0, 0, uint32(1), mp4FullBox("url ", 0, 1)));
+      const stsd = mp4FullBox("stsd", 0, 0, uint32(1), avc1);
+      const stts = mp4FullBox("stts", 0, 0, uint32(1), uint32(1), uint32(duration));
+      const stsc = mp4FullBox("stsc", 0, 0, uint32(1), uint32(1), uint32(1), uint32(1));
+      const stsz = mp4FullBox("stsz", 0, 0, uint32(0), uint32(1), uint32(sample.length));
+
+      // El stco necesita la posicion final de los datos y el moov depende de
+      // el: se construye una vez con offset 0 (el stco ocupa siempre lo
+      // mismo) para medir y otra vez con el offset correcto.
+      const buildMoov = (chunkOffset) =>
+        mp4Box(
+          "moov",
+          mvhd,
+          mp4Box(
+            "trak",
+            tkhd,
+            mp4Box(
+              "mdia",
+              mdhd,
+              hdlr,
+              mp4Box(
+                "minf",
+                vmhd,
+                dinf,
+                mp4Box(
+                  "stbl",
+                  stsd, stts, stsc, stsz,
+                  mp4FullBox("stco", 0, 0, uint32(1), uint32(chunkOffset)),
+                ),
+              ),
+            ),
+          ),
+        );
+      const moovLength = buildMoov(0).length;
+      const moov = buildMoov(ftyp.length + moovLength + 8);
+      return concatenateBytes([ftyp, moov, mp4Box("mdat", sample)]);
+    }
+
+    // El navegador puede reproducir H.264 con el decodificador nativo de
+    // <video>, que no necesita contexto seguro.
+    function canPlayNativeVideo() {
+      const video = document.createElement("video");
+      return typeof video.canPlayType === "function" &&
+        Boolean(video.canPlayType('video/mp4; codecs="avc1.42E01E"'));
+    }
+
+    // Pinta el fotograma con el decodificador nativo de <video>. Devuelve
+    // false si el navegador no admite H.264 en MP4 (por ejemplo, una build de
+    // Chromium sin codecs propietarios).
+    async function showNativePreview(frame, sps, pps, slices, width, height) {
+      if (typeof URL.createObjectURL !== "function") return false;
+      const video = document.createElement("video");
+      const canPlay = typeof video.canPlayType === "function" &&
+        video.canPlayType(`video/mp4; codecs="${avcCodecString(sps)}"`);
+      if (!canPlay) return false;
+
+      const source = URL.createObjectURL(
+        new Blob([buildSingleFrameMp4(sps, pps, slices, width, height)], { type: "video/mp4" }),
+      );
+      const previous = frame.querySelector ? frame.querySelector("video.camera-preview") : null;
+      if (previous && String(previous.src).startsWith("blob:")) {
+        URL.revokeObjectURL(previous.src);
+      }
+      video.className = "camera-preview";
+      video.muted = true;
+      video.playsInline = true;
+      video.src = source;
+      frame.replaceChildren(video);
+      try {
+        await video.play();
+      } catch (_error) {
+        // La politica de reproduccion automatica puede rechazar play(), pero
+        // el fotograma ya esta cargado y se queda visible.
+      }
+      return true;
+    }
+
     // Motivo por el que la vista previa no puede funcionar en este navegador
     // (cadena vacia si puede). WebCodecs solo se expone en contextos seguros:
     // por la IP de la LAN (HTTP) el navegador no define VideoDecoder, y el
@@ -5221,10 +5423,6 @@
 
     // Pinta el fotograma decodificado en el recuadro de la camara.
     async function showPreview(frame, bytes, info) {
-      const unavailable = previewUnavailableReason();
-      if (unavailable) {
-        throw new Error(unavailable);
-      }
       const units = splitAnnexB(bytes);
       // El fichero puede traer los conjuntos de parametros del SDP y los del
       // propio stream: el ultimo SPS/PPS es el que describe el fotograma.
@@ -5252,6 +5450,13 @@
         }
       } catch (_error) {
         // El SPS no se pudo leer: se usan las medidas del firmware.
+      }
+
+      // Sin WebCodecs (contexto no seguro) se prueba el decodificador nativo
+      // de <video>, que no exige contexto seguro.
+      if (typeof VideoDecoder === "undefined") {
+        if (await showNativePreview(frame, sps, pps, slices, width, height)) return;
+        throw new Error(previewUnavailableReason());
       }
 
       // WebCodecs espera los NAL con su longitud delante (formato AVCC).
@@ -5634,9 +5839,10 @@
             const button = event.currentTarget;
             // La comprobacion va antes de capturar: si el navegador no puede
             // decodificar H.264, el ESP32 no debe gastar 2-4 s y un fichero
-            // en flash para nada.
-            const unavailable = previewUnavailableReason();
-            if (unavailable) {
+            // en flash para nada. WebCodecs solo existe en contextos seguros,
+            // pero el decodificador nativo de <video> tambien sirve.
+            if (typeof VideoDecoder === "undefined" && !canPlayNativeVideo()) {
+              const unavailable = previewUnavailableReason();
               showFrameError(frame, unavailable);
               setStatus(unavailable, "error");
               return;

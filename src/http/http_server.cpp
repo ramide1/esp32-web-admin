@@ -291,14 +291,14 @@ bool parse_scheduled_task(const cJSON* document, scheduler::ScheduledTask& task,
 // scripts en linea, asi que su politica es la misma pero sin esa restriccion.
 constexpr std::string_view content_security_policy =
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
-    "frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; "
-    "form-action 'self'";
+    "img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; "
+    "connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; "
+    "base-uri 'none'; form-action 'self'";
 constexpr std::string_view module_content_security_policy =
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
-    "frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; "
-    "form-action 'self'";
+    "img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; "
+    "connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; "
+    "base-uri 'none'; form-action 'self'";
 
 void set_security_headers(httpd_req_t* request, bool module_document) {
     httpd_resp_set_hdr(request, "Content-Security-Policy",

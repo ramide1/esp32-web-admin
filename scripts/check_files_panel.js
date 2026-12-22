@@ -1323,6 +1323,60 @@ check(
   ),
 );
 
+// Sin WebCodecs (contexto no seguro) se usa el decodificador nativo de
+// <video>: el fotograma se empaqueta como MP4.
+const savedVideoDecoder = window.VideoDecoder;
+const savedCreateObjectURL = window.URL.createObjectURL;
+const savedRevokeObjectURL = window.URL.revokeObjectURL;
+const savedCanPlayType = window.HTMLMediaElement.prototype.canPlayType;
+const savedPlay = window.HTMLMediaElement.prototype.play;
+const createdBlobs = [];
+delete window.VideoDecoder;
+window.URL.createObjectURL = (blob) => {
+  createdBlobs.push(blob);
+  return "blob:vista-previa";
+};
+window.URL.revokeObjectURL = () => {};
+window.HTMLMediaElement.prototype.canPlayType = () => "probably";
+window.HTMLMediaElement.prototype.play = async () => {};
+previewButton?.dispatchEvent(new window.Event("click", { bubbles: true }));
+await wait(250);
+const previewVideo = document.querySelector("#cameras video.camera-preview");
+check("sin WebCodecs se usa un vídeo nativo", Boolean(previewVideo));
+check(
+  "el vídeo apunta al MP4 generado",
+  previewVideo?.src === "blob:vista-previa",
+  `(${previewVideo?.src})`,
+);
+const mp4Blob = createdBlobs.at(-1);
+check("el MP4 se genera como blob", Boolean(mp4Blob) && mp4Blob.size > 0, `(${mp4Blob?.size} bytes)`);
+if (mp4Blob && typeof mp4Blob.arrayBuffer === "function") {
+  const mp4Bytes = new Uint8Array(await mp4Blob.arrayBuffer());
+  const view = new DataView(mp4Bytes.buffer);
+  const ascii = (offset, length) =>
+    String.fromCharCode(...mp4Bytes.subarray(offset, offset + length));
+  check("el MP4 empieza por la caja ftyp", ascii(4, 4) === "ftyp", `(${ascii(4, 4)})`);
+  // Las cajas deben encadenar exactamente hasta el final del fichero.
+  let boxOffset = 0;
+  const boxNames = [];
+  while (boxOffset + 8 <= mp4Bytes.length) {
+    const size = view.getUint32(boxOffset);
+    boxNames.push(ascii(boxOffset + 4, 4));
+    if (size < 8) break;
+    boxOffset += size;
+  }
+  check(
+    "las cajas del MP4 encadenan",
+    boxOffset === mp4Bytes.length && boxNames.includes("moov") && boxNames.includes("mdat"),
+    `(${boxNames.join(", ")} ${boxOffset}/${mp4Bytes.length})`,
+  );
+}
+window.VideoDecoder = savedVideoDecoder;
+window.URL.createObjectURL = savedCreateObjectURL;
+window.URL.revokeObjectURL = savedRevokeObjectURL;
+window.HTMLMediaElement.prototype.canPlayType = savedCanPlayType;
+window.HTMLMediaElement.prototype.play = savedPlay;
+
 console.log("Modulos instalados en caliente");
 installedModules = [
   {
