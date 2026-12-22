@@ -1,0 +1,16 @@
+idf_component_register(
+    SRCS
+        "ssh_crypto.cpp"
+        "ssh_client.cpp"
+        "ssh_kex.cpp"
+        "ssh_rsa.cpp"
+        "ssh_transport.cpp"
+    INCLUDE_DIRS
+        "include"
+    PRIV_INCLUDE_DIRS
+        "."
+    REQUIRES
+        esp_hw_support
+        lwip
+        mbedtls
+)

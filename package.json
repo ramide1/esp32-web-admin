@@ -1,0 +1,13 @@
+{
+  "name": "esp32-admin-web-assets",
+  "private": true,
+  "description": "Utilidades para validar y publicar los recursos web del panel ESP32",
+  "scripts": {
+    "check": "python3 scripts/check_assets.py && bun build src/assets/js/app.js --target browser --outdir /tmp/opencode/js-check && bun run scripts/check_files_panel.js && python3 scripts/minify_assets.py --out /tmp/opencode/minified && bun run scripts/check_files_panel.js /tmp/opencode/minified",
+    "minify": "python3 scripts/minify_assets.py --out /tmp/opencode/minified",
+    "publish": "python3 scripts/publish_assets.py"
+  },
+  "devDependencies": {
+    "happy-dom": "^21.0.4"
+  }
+}

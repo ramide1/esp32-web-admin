@@ -1,0 +1,7 @@
+# Name,     Type, SubType,  Offset,   Size,     Flags
+nvs,        data, nvs,      0x9000,   0x5000,
+phy_init,   data, phy,      0xE000,   0x1000,
+factory,    app,  factory,  0x10000,  0x280000,
+db,         data, fat,      0x290000, 0x80000,
+littlefs,   data, littlefs, 0x310000, 0xE0000,
+coredump,   data, coredump, 0x3F0000, 0x10000,

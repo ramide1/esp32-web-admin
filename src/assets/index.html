@@ -1,0 +1,1006 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080b10">
+  <meta name="description" content="Panel local para supervisar y administrar un ESP32 con ESP-IDF y LittleFS." data-i18n-content="meta_description">
+  <title data-i18n="page_title">ESP32 Console · Panel local</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/css/app.css?v=3">
+</head>
+<body>
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">Ir al contenido</a>
+
+  <div class="app-shell" id="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Navegación principal" data-i18n-aria-label="nav_main">
+      <div class="sidebar-header">
+        <a class="brand" href="#metrics" aria-label="ESP32 Console, ir al resumen" data-i18n-aria-label="brand_label">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <rect x="7" y="7" width="10" height="10" rx="2" stroke="currentColor" stroke-width="1.7"/>
+              <path d="M9.5 3.5v3.5M14.5 3.5v3.5M9.5 17v3.5M14.5 17v3.5M3.5 9.5H7M3.5 14.5H7M17 9.5h3.5M17 14.5h3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+              <path d="M10 10h4v4h-4z" fill="currentColor"/>
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <strong data-i18n="brand_name">ESP32 Console</strong>
+            <small data-i18n="brand_tagline">Administración local</small>
+          </span>
+        </a>
+        <button class="icon-button sidebar-collapse" id="sidebar-collapse" type="button" aria-label="Contraer menú lateral" data-i18n-aria-label="collapse_sidebar" aria-controls="sidebar" aria-expanded="true">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="m14.5 6-6 6 6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="icon-button sidebar-close" id="sidebar-close" type="button" aria-label="Cerrar menú" data-i18n-aria-label="close_menu">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="m7 7 10 10M17 7 7 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Secciones del panel" data-i18n-aria-label="nav_sections">
+        <p class="nav-label" data-i18n="nav_label">Navegación</p>
+        <a class="nav-item is-active" href="#metrics" data-nav-section="metrics" aria-controls="metrics" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M5 19V9m7 10V5m7 14v-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span data-i18n="nav_overview">Resumen</span>
+        </a>
+        <a class="nav-item" href="#files" data-nav-section="files" aria-controls="files">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 7.5h6l2-2h8v13H4v-11Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          </svg>
+          <span data-i18n="nav_files">Archivos</span>
+        </a>
+        <a class="nav-item" href="#cron" data-nav-section="cron" aria-controls="cron">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M12 7.5V12l3 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span data-i18n="nav_schedules">Tareas programadas</span>
+        </a>
+        <a class="nav-item" href="#terminal" data-nav-section="terminal" aria-controls="terminal">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="3.5" y="5" width="17" height="14" rx="2" stroke="currentColor" stroke-width="1.6"/>
+            <path d="m7.5 10 2 2-2 2M12.5 14.5h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span data-i18n="nav_terminal">Terminal</span>
+        </a>
+        <a class="nav-item" href="#records" data-nav-section="records" aria-controls="records">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <ellipse cx="12" cy="6" rx="7.5" ry="3" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6" stroke="currentColor" stroke-width="1.6"/>
+          </svg>
+          <span data-i18n="nav_records">Registros</span>
+        </a>
+        <a class="nav-item" href="#cameras" data-nav-section="cameras" aria-controls="cameras">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M3.5 8.5h9l4-2.5v12l-4-2.5h-9v-7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+            <circle cx="16.5" cy="12" r="2.5" stroke="currentColor" stroke-width="1.5"/>
+          </svg>
+          <span data-i18n="nav_cameras">Cámaras IP</span>
+        </a>
+        <a class="nav-item" href="#bluetooth" data-nav-section="bluetooth" aria-controls="bluetooth">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="m7.5 7.5 9 9-4 1.5 1.5 4-9-9 4-1.5-1.5-4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          </svg>
+          <span data-i18n="nav_bluetooth">Bluetooth</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-device">
+          <div class="device-state" id="sidebar-device-state" data-state="loading">
+            <span class="state-dot" aria-hidden="true"></span>
+            <span id="sidebar-device-state-label" data-i18n="checking_device">Comprobando dispositivo…</span>
+          </div>
+          <strong id="sidebar-device-ip">—</strong>
+          <div class="device-meta">
+            <span id="sidebar-device-uptime" data-i18n="offline">Sin conexión</span>
+            <span>LittleFS</span>
+          </div>
+        </div>
+        <a class="nav-item sidebar-settings-link" href="#settings" data-nav-section="settings" aria-controls="settings">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+          </svg>
+          <span data-i18n="nav_settings">Configuración</span>
+        </a>
+        <button class="theme-toggle" id="theme-toggle" type="button" aria-pressed="false">
+          <svg class="theme-icon theme-icon--sun" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="3.5" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <svg class="theme-icon theme-icon--moon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M20 15.2A8.5 8.5 0 0 1 8.8 4a8.5 8.5 0 1 0 11.2 11.2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          </svg>
+          <span id="theme-label" data-i18n="theme_light">Usar tema claro</span>
+        </button>
+      </div>
+    </aside>
+
+    <button class="sidebar-backdrop" id="sidebar-backdrop" type="button" aria-label="Cerrar menú" data-i18n-aria-label="close_menu" hidden></button>
+
+    <button class="icon-button menu-toggle" id="menu-toggle" type="button" aria-label="Abrir menú lateral" data-i18n-aria-label="open_sidebar" aria-controls="sidebar" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+    </button>
+
+    <div class="main-shell">
+      <main class="content" id="main-content">
+        <section class="module-view content-section summary-section" id="metrics" data-module-view aria-labelledby="metrics-title">
+          <div class="section-heading summary-heading">
+            <div>
+              <h1 id="metrics-title" data-i18n="nav_overview">Resumen</h1>
+              <p data-i18n="overview_subtitle">Rendimiento y estado del dispositivo en tiempo real.</p>
+            </div>
+          </div>
+
+          <div class="telemetry-grid">
+            <article class="metric metric--primary">
+              <div class="metric-label">
+                <span class="metric-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <rect x="7" y="7" width="10" height="10" rx="2" stroke="currentColor" stroke-width="1.5"/>
+                    <path d="M9.5 3.5v3.5M14.5 3.5v3.5M9.5 17v3.5M14.5 17v3.5M3.5 9.5H7M3.5 14.5H7M17 9.5h3.5M17 14.5h3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <span data-i18n="cpu">Procesador</span>
+              </div>
+              <strong class="metric-value" id="cpu-load">—</strong>
+              <p id="cpu-detail" data-i18n="cpu_average">Carga CPU media</p>
+              <div class="meter" aria-hidden="true"><span id="cpu-meter"></span></div>
+            </article>
+
+            <article class="metric">
+              <div class="metric-label">
+                <span class="metric-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <rect x="4" y="7" width="16" height="10" rx="2" stroke="currentColor" stroke-width="1.5"/>
+                    <path d="M8 11h3m2 0h3M8 14h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <span data-i18n="ram">Memoria RAM</span>
+              </div>
+              <strong class="metric-value" id="ram-usage">—</strong>
+              <p id="ram-detail" data-i18n="waiting_metrics">Esperando métricas</p>
+              <div class="meter" aria-hidden="true"><span id="ram-meter"></span></div>
+              <div class="metric-actions">
+                <button id="free-memory" class="button button--quiet button--small" type="button" data-i18n="free_memory">Liberar memoria</button>
+                <button id="restart-device" class="button button--quiet button--small" type="button" data-i18n="restart_device" hidden>Reiniciar dispositivo</button>
+              </div>
+            </article>
+
+            <article class="metric">
+              <div class="metric-label">
+                <span class="metric-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <ellipse cx="12" cy="6" rx="7.5" ry="3" stroke="currentColor" stroke-width="1.5"/>
+                    <path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6" stroke="currentColor" stroke-width="1.5"/>
+                  </svg>
+                </span>
+                <span>LittleFS</span>
+              </div>
+              <strong class="metric-value" id="storage-usage">—</strong>
+              <p id="storage-detail" data-i18n="space_used">Espacio utilizado</p>
+              <div class="meter" aria-hidden="true"><span id="storage-meter"></span></div>
+            </article>
+
+            <article class="metric metric--activity">
+              <div class="metric-label">
+                <span class="metric-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.5"/>
+                    <path d="M12 7.5V12l3 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </span>
+                <span data-i18n="activity">Actividad</span>
+              </div>
+              <strong class="metric-value" id="uptime">—</strong>
+              <p id="task-detail" data-i18n="waiting_freertos">Esperando FreeRTOS</p>
+              <div class="mini-facts">
+                <span><b id="chip-model">ESP32</b> <span data-i18n="model">modelo</span></span>
+                <span><b id="cpu-frequency">—</b>MHz</span>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="module-view content-section" id="files" data-module-view aria-labelledby="files-title" hidden>
+          <div class="section-heading">
+            <div>
+              <h2 id="files-title" data-i18n="files_title">Archivos web</h2>
+              <p data-i18n="files_subtitle">Publica y organiza los recursos que sirve el ESP32.</p>
+            </div>
+            <button id="refresh-files" class="button button--quiet refresh-button" type="button">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M19 8a8 8 0 1 0 .6 7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                <path d="M19 4v4h-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span data-i18n="refresh">Actualizar</span>
+            </button>
+          </div>
+
+          <div class="files-layout">
+            <article class="panel upload-panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 data-i18n="publish_files">Publicar archivos</h3>
+                  <p data-i18n="publish_files_hint">Cualquier tipo de archivo.</p>
+                </div>
+                <span class="counter" id="file-count">0 elementos</span>
+              </div>
+
+              <label class="drop-zone" id="drop-zone" for="file-input">
+                <span class="drop-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </span>
+                <strong data-i18n="drop_files">Arrastra archivos aquí</strong>
+                <small data-i18n="drop_files_hint">o selecciona uno o varios desde el equipo</small>
+                <input id="file-input" type="file" multiple>
+              </label>
+
+              <div class="upload-note">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M12 11v5M12 8h.01" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                </svg>
+                <p><span data-i18n="upload_to">Se publica en</span> <strong id="upload-destination">la raíz del sitio</strong> <span data-i18n="upload_with_temp">usando un archivo temporal.</span></p>
+              </div>
+            </article>
+
+            <article class="panel files-panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 data-i18n="published_content">Contenido publicado</h3>
+                  <p data-i18n="published_content_hint">Carpetas y recursos disponibles en el servidor web.</p>
+                </div>
+                <button id="create-directory" class="button button--quiet directory-button" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M3.5 7.5a2 2 0 0 1 2-2h3.2a2 2 0 0 1 1.5.7l1 1.3h7.3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                    <path d="M12 11v5M9.5 13.5h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                  </svg>
+                  <span data-i18n="new_folder">Nueva carpeta</span>
+                </button>
+              </div>
+
+              <nav class="file-breadcrumb" id="file-breadcrumb" aria-label="Ruta de las carpetas" data-i18n-aria-label="breadcrumb_label"></nav>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col" data-i18n="name">Nombre</th>
+                      <th scope="col" data-i18n="size">Tamaño</th>
+                      <th scope="col" data-i18n="modified">Modificado</th>
+                      <th scope="col"><span class="sr-only" data-i18n="actions">Acciones</span></th>
+                    </tr>
+                  </thead>
+                  <tbody id="files-body">
+                    <tr class="empty-row"><td colspan="4" data-i18n="loading_files">Cargando archivos…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="module-view content-section" id="cron" data-module-view aria-labelledby="cron-title" hidden>
+          <div class="section-heading">
+            <div>
+              <h2 id="cron-title" data-i18n="nav_schedules">Tareas programadas</h2>
+              <p data-i18n="cron_subtitle">Ejecuta peticiones HTTP con una expresión cron usando el reloj sincronizado por SNTP.</p>
+            </div>
+            <button id="refresh-schedules" class="button button--quiet refresh-button" type="button">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M19 8a8 8 0 1 0 .6 7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                <path d="M19 4v4h-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span data-i18n="refresh">Actualizar</span>
+            </button>
+          </div>
+
+          <div class="scheduler-status" id="scheduler-status" data-state="loading">
+            <div>
+              <span class="scheduler-status-label" data-i18n="scheduler_clock">Reloj del programador</span>
+              <strong id="scheduler-time" data-i18n="waiting_sync">Esperando sincronización…</strong>
+            </div>
+            <span id="scheduler-time-state">Sincronizando por SNTP</span>
+          </div>
+
+          <div class="scheduler-layout">
+            <article class="panel scheduler-form-panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 id="schedule-form-title">Nueva tarea</h3>
+                  <p data-i18n="schedule_form_hint">Define una petición y su periodicidad.</p>
+                </div>
+              </div>
+
+              <form id="schedule-form" class="schedule-form">
+                <label class="field">
+                  <span data-i18n="name">Nombre</span>
+                  <input id="schedule-name" name="name" type="text" maxlength="64" required placeholder="Ejemplo: consultarsensor" data-i18n-placeholder="name_placeholder">
+                </label>
+
+                <label class="field">
+                  <span>URL</span>
+                  <input id="schedule-url" name="url" type="url" maxlength="512" required placeholder="https://ejemplo.com/api/datos" data-i18n-placeholder="url_placeholder">
+                </label>
+
+                <div class="field-row">
+                  <label class="field">
+                    <span data-i18n="method">Método</span>
+                    <select id="schedule-method" name="method">
+                      <option value="GET">GET</option>
+                      <option value="POST">POST</option>
+                      <option value="PUT">PUT</option>
+                      <option value="PATCH">PATCH</option>
+                      <option value="DELETE">DELETE</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span data-i18n="cron_expression">Expresión cron</span>
+                    <input id="schedule-cron" name="cron_expression" type="text" maxlength="64" required value="*/15 * * * *" spellcheck="false">
+                  </label>
+                </div>
+
+                <p class="field-help" data-i18n="cron_help">minuto · hora · día del mes · mes · día de la semana</p>
+
+                <label class="field" id="schedule-body-field">
+                  <span data-i18n="request_body">Cuerpo de la petición</span>
+                  <textarea id="schedule-body" name="body" rows="4" maxlength="512" placeholder='{"mensaje":"dato"}'></textarea>
+                </label>
+
+                <details class="advanced-fields">
+                  <summary data-i18n="http_headers">Cabeceras HTTP</summary>
+                  <label class="field">
+                    <span data-i18n="json_object_optional">Objeto JSON (opcional)</span>
+                    <textarea id="schedule-headers" name="headers" rows="4" maxlength="2048" placeholder='{"Content-Type":"application/json"}' spellcheck="false"></textarea>
+                  </label>
+                </details>
+
+                <label class="check-control">
+                  <input id="schedule-enabled" name="enabled" type="checkbox" checked>
+                  <span data-i18n="enable_now">Activar inmediatamente</span>
+                </label>
+
+                <div class="form-actions">
+                  <button id="save-schedule" class="button" type="submit">Crear tarea</button>
+                  <button id="cancel-schedule-edit" class="button button--quiet" type="button" data-i18n="cancel_edit" hidden>Cancelar edición</button>
+                </div>
+              </form>
+            </article>
+
+            <article class="panel scheduler-list-panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 data-i18n="configured_tasks">Tareas configuradas</h3>
+                  <p data-i18n="configured_tasks_hint">Se guardan de forma persistente en NVS.</p>
+                </div>
+                <span class="counter" id="schedule-count">0 tareas</span>
+              </div>
+              <div id="schedule-list" class="schedule-list" aria-live="polite">
+                <p class="schedule-empty" data-i18n="loading_tasks">Cargando tareas…</p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="module-view content-section" id="terminal" data-module-view aria-labelledby="terminal-title" hidden>
+          <div class="section-heading">
+            <div>
+              <h2 id="terminal-title" data-i18n="nav_terminal">Terminal</h2>
+              <p data-i18n="terminal_subtitle">Comandos básicos del dispositivo. No hay shell detrás: solo una lista cerrada de comandos.</p>
+            </div>
+            <button id="clear-terminal" class="button button--quiet" type="button" data-i18n="terminal_clear">Limpiar</button>
+          </div>
+
+          <article class="panel terminal-panel">
+            <div id="terminal-output" class="terminal-output" role="log" aria-live="polite" aria-label="Salida del terminal"></div>
+            <form id="terminal-form" class="terminal-form" autocomplete="off">
+              <span class="terminal-prompt" aria-hidden="true">esp32></span>
+              <input id="terminal-input" class="terminal-input" type="text" name="command"
+                     autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+                     placeholder="help" aria-label="Comando del terminal">
+              <button id="terminal-run" class="button" type="submit" data-i18n="terminal_run">Ejecutar</button>
+            </form>
+          </article>
+
+          <article class="panel terminal-reference">
+            <div class="panel-heading">
+              <div>
+                <h3 data-i18n="terminal_reference_title">Comandos disponibles</h3>
+                <p data-i18n="terminal_reference_hint">La ayuda del dispositivo está en español; estas descripciones siguen el idioma de la interfaz.</p>
+              </div>
+            </div>
+            <ul id="terminal-commands" class="terminal-command-list"></ul>
+          </article>
+        </section>
+
+        <section class="module-view content-section" id="records" data-module-view aria-labelledby="records-title" hidden>
+          <div class="section-heading">
+            <div>
+              <h2 id="records-title" data-i18n="nav_records">Registros</h2>
+              <p data-i18n="records_subtitle">Alta, edición y borrado de registros almacenados en la base de datos SQLite del dispositivo.</p>
+            </div>
+            <button id="refresh-records" class="button button--quiet refresh-button" type="button">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M19 8a8 8 0 1 0 .6 7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                <path d="M19 4v4h-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span data-i18n="refresh">Actualizar</span>
+            </button>
+          </div>
+
+          <div class="records-tabs" role="tablist" aria-label="Vistas de registros" data-i18n-aria-label="records_views">
+            <button class="records-tab" id="records-tab-general" type="button" role="tab" aria-selected="true" aria-controls="records-general" data-records-tab="general" data-i18n="records_tab_general">Registros</button>
+            <button class="records-tab" id="records-tab-tables" type="button" role="tab" aria-selected="false" aria-controls="records-tables" data-records-tab="tables" data-i18n="records_tab_tables">Tablas propias</button>
+          </div>
+
+          <div class="records-view" id="records-general" role="tabpanel" aria-labelledby="records-tab-general">
+            <div class="records-layout">
+              <article class="panel records-form-panel">
+                <div class="panel-heading">
+                  <div>
+                    <h3 id="record-form-title" data-i18n="record_new_title">Nuevo registro</h3>
+                    <p data-i18n="record_form_hint">Los campos se guardan en la memoria del dispositivo.</p>
+                  </div>
+                </div>
+
+                <form id="record-form" class="record-form">
+                  <label class="field">
+                    <span data-i18n="record_name">Nombre</span>
+                    <input id="record-name" name="name" type="text" maxlength="64" required placeholder="Ejemplo: sensor exterior" data-i18n-placeholder="record_name_placeholder">
+                  </label>
+
+                  <div class="field-row">
+                    <label class="field">
+                      <span data-i18n="record_category">Categoría</span>
+                      <input id="record-category" name="category" type="text" maxlength="32" placeholder="Sensores" data-i18n-placeholder="record_category_placeholder">
+                    </label>
+                    <label class="field">
+                      <span data-i18n="record_quantity">Cantidad</span>
+                      <input id="record-quantity" name="quantity" type="number" min="0" max="1000000" step="1" value="1" inputmode="numeric">
+                    </label>
+                  </div>
+
+                  <label class="field">
+                    <span data-i18n="record_notes">Notas</span>
+                    <textarea id="record-notes" name="notes" rows="3" maxlength="256" placeholder="Comentario opcional" data-i18n-placeholder="record_notes_placeholder"></textarea>
+                  </label>
+
+                  <div class="form-actions">
+                    <button id="save-record" class="button" type="submit" data-i18n="record_save">Guardar registro</button>
+                    <button id="cancel-record-edit" class="button button--quiet" type="button" data-i18n="cancel_edit" hidden>Cancelar edición</button>
+                  </div>
+                </form>
+              </article>
+
+              <article class="panel records-list-panel">
+                <div class="panel-heading">
+                  <div>
+                    <h3 data-i18n="records_stored">Registros almacenados</h3>
+                    <p data-i18n="records_stored_hint">Se guardan de forma persistente en el dispositivo.</p>
+                  </div>
+                  <span class="counter" id="record-count">0</span>
+                </div>
+                <div id="records-list" class="records-list" aria-live="polite">
+                  <p class="records-empty" data-i18n="records_empty">Todavía no hay registros.</p>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <div class="records-view" id="records-tables" role="tabpanel" aria-labelledby="records-tab-tables" hidden>
+            <div class="records-layout">
+              <article class="panel records-tables-panel">
+                <div class="panel-heading">
+                  <div>
+                    <h3 data-i18n="custom_tables">Tablas propias</h3>
+                    <p data-i18n="custom_tables_hint">Crea tablas con los campos que necesites y guarda filas en ellas.</p>
+                  </div>
+                  <button id="create-record-table" class="button" type="button" data-i18n="custom_table_create">Nueva tabla</button>
+                </div>
+                <div id="record-tables-list" class="records-list" aria-live="polite">
+                  <p class="records-empty" data-i18n="custom_tables_empty">Todavía no hay tablas propias.</p>
+                </div>
+              </article>
+
+              <article class="panel records-table-editor-panel">
+                <div class="panel-heading">
+                  <div>
+                    <h3 id="record-table-editor-title" data-i18n="custom_table_new_title">Nueva tabla</h3>
+                    <p data-i18n="custom_table_editor_hint">Cada campo se guarda con su nombre y su tipo.</p>
+                  </div>
+                </div>
+
+                <form id="record-table-form" class="record-form">
+                  <label class="field">
+                    <span data-i18n="custom_table_name">Nombre</span>
+                    <input id="record-table-name" name="name" type="text" maxlength="32" required placeholder="Ejemplo: inventario" data-i18n-placeholder="custom_table_name_placeholder">
+                  </label>
+
+                  <label class="field">
+                    <span data-i18n="custom_table_description">Descripción</span>
+                    <input id="record-table-description" name="description" type="text" maxlength="120" placeholder="Opcional" data-i18n-placeholder="custom_table_description_placeholder">
+                  </label>
+
+                  <div class="field">
+                    <span data-i18n="custom_table_fields">Campos</span>
+                    <div id="record-table-fields" class="table-fields-editor"></div>
+                    <button id="add-record-table-field" class="button button--quiet" type="button" data-i18n="custom_table_add_field">Añadir campo</button>
+                  </div>
+
+                  <div class="form-actions">
+                    <button class="button" type="submit" id="save-record-table" data-i18n="custom_table_save">Guardar tabla</button>
+                    <button class="button button--quiet" type="button" id="cancel-record-table-edit" data-i18n="cancel_edit" hidden>Cancelar edición</button>
+                  </div>
+                </form>
+              </article>
+            </div>
+
+            <div class="records-layout records-rows-layout" id="record-rows-layout" hidden>
+              <article class="panel records-rows-panel">
+                <div class="panel-heading">
+                  <div>
+                    <h3 id="record-rows-title" data-i18n="custom_rows_title">Filas</h3>
+                    <p data-i18n="custom_rows_hint">Filas guardadas en la tabla seleccionada.</p>
+                  </div>
+                  <button id="add-record-row" class="button" type="button" data-i18n="custom_row_add">Añadir fila</button>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead id="record-rows-head"></thead>
+                    <tbody id="record-rows-body"></tbody>
+                  </table>
+                </div>
+                <p class="records-empty" id="record-rows-empty" data-i18n="custom_rows_empty" hidden>La tabla todavía no tiene filas.</p>
+                <div class="records-pagination" id="record-rows-pagination" hidden>
+                  <button class="button button--quiet" type="button" id="record-rows-previous" data-i18n="custom_rows_previous">Anteriores</button>
+                  <span class="records-pagination-info" id="record-rows-pagination-info"></span>
+                  <button class="button button--quiet" type="button" id="record-rows-next" data-i18n="custom_rows_next">Siguientes</button>
+                </div>
+              </article>
+
+              <article class="panel records-row-form-panel" id="record-row-form-panel" hidden>
+                <div class="panel-heading">
+                  <div>
+                    <h3 id="record-row-form-title" data-i18n="custom_row_new_title">Nueva fila</h3>
+                    <p data-i18n="custom_row_form_hint">Rellena los campos de la tabla.</p>
+                  </div>
+                </div>
+
+                <form id="record-row-form" class="record-form">
+                  <div id="record-row-fields" class="record-row-fields"></div>
+                  <div class="form-actions">
+                    <button class="button" type="submit" id="save-record-row" data-i18n="custom_row_save">Guardar fila</button>
+                    <button class="button button--quiet" type="button" id="cancel-record-row-edit" data-i18n="cancel_edit" hidden>Cancelar edición</button>
+                  </div>
+                </form>
+              </article>
+            </div>
+          </div>
+
+          <article class="panel records-backup-panel">
+            <div class="panel-heading">
+              <div>
+                <h3 data-i18n="backup_title">Copia de seguridad</h3>
+                <p data-i18n="backup_hint">Descarga la base de datos del dispositivo o restaura una copia anterior.</p>
+              </div>
+            </div>
+            <div class="records-backup-actions">
+              <button id="download-database-backup" class="button" type="button" data-i18n="backup_download">Descargar copia</button>
+              <label class="button button--quiet records-backup-upload">
+                <span data-i18n="backup_restore">Restaurar copia</span>
+                <input id="restore-database-backup" type="file" accept=".db,application/octet-stream">
+              </label>
+            </div>
+            <p class="records-backup-info" id="database-backup-info"></p>
+          </article>
+        </section>
+
+        <section class="module-view content-section" id="cameras" data-module-view aria-labelledby="cameras-title" hidden>
+          <div class="section-heading">
+            <div>
+              <h2 id="cameras-title" data-i18n="nav_cameras">Cámaras IP</h2>
+              <p data-i18n="cameras_subtitle">El ESP32 no decodifica vídeo: descubre cámaras ONVIF, consulta sus perfiles, guarda instantáneas y sondea los streams RTSP.</p>
+            </div>
+            <span class="status-badge" id="camera-badge" data-state="pending">Listo</span>
+          </div>
+
+          <div class="native-grid">
+            <article class="panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 data-i18n="cameras_discover_title">Descubrir cámaras ONVIF</h3>
+                  <p data-i18n="cameras_discover_hint">La búsqueda usa WS-Discovery (multicast): solo aparecen las cámaras que responden en la red local.</p>
+                </div>
+                <button class="button" id="camera-discover" type="button" data-i18n="cameras_discover_action">Buscar en la red</button>
+              </div>
+              <ul class="native-list" id="camera-device-list"></ul>
+            </article>
+
+            <article class="panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 data-i18n="cameras_add_title">Añadir cámara</h3>
+                  <p data-i18n="cameras_add_hint">El ESP32 solo descarga instantáneas de los hosts permitidos.</p>
+                </div>
+              </div>
+              <form id="camera-form" class="native-form">
+                <label class="field">
+                  <span data-i18n="cameras_field_type">Tipo</span>
+                  <select id="camera-type">
+                    <option value="http" data-i18n="cameras_type_http">HTTP (imagen o MJPEG)</option>
+                    <option value="onvif" data-i18n="cameras_type_onvif">ONVIF</option>
+                    <option value="rtsp" data-i18n="cameras_type_rtsp">RTSP</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span data-i18n="cameras_field_name">Nombre</span>
+                  <input id="camera-name" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="cameras_name_placeholder" placeholder="Salón">
+                </label>
+                <label class="field native-field--wide">
+                  <span data-i18n="cameras_field_url">Dirección</span>
+                  <input id="camera-url" type="text" autocomplete="off" data-i18n-placeholder="cameras_url_placeholder" placeholder="http://192.168.0.20/snapshot.jpg">
+                </label>
+                <label class="field">
+                  <span data-i18n="cameras_field_user">Usuario (opcional)</span>
+                  <input id="camera-user" type="text" autocomplete="off">
+                </label>
+                <label class="field">
+                  <span data-i18n="cameras_field_password">Contraseña (opcional)</span>
+                  <input id="camera-password" type="password" autocomplete="off">
+                </label>
+                <label class="field native-field--wide">
+                  <span data-i18n="cameras_field_hosts">Hosts permitidos para el proxy</span>
+                  <input id="camera-hosts" type="text" autocomplete="off" data-i18n-placeholder="cameras_hosts_placeholder" placeholder="192.168.0.20, camara.local">
+                </label>
+                <div class="form-actions">
+                  <button class="button" type="submit" data-i18n="cameras_add_action">Añadir</button>
+                </div>
+              </form>
+            </article>
+          </div>
+
+          <article class="panel">
+            <div class="panel-heading">
+              <div>
+                <h3 data-i18n="cameras_list_title">Cámaras</h3>
+                <p data-i18n="cameras_list_hint">Perfiles ONVIF, instantáneas y sonda RTSP de cada cámara.</p>
+              </div>
+              <button class="button button--quiet" id="camera-reload" type="button" data-i18n="refresh">Actualizar</button>
+            </div>
+            <p class="schedule-empty" id="camera-empty" data-i18n="cameras_empty" hidden>No hay cámaras configuradas todavía.</p>
+            <div class="camera-grid" id="camera-grid"></div>
+          </article>
+
+          <p class="native-status" id="camera-status" role="status" data-kind="info"></p>
+        </section>
+
+        <section class="module-view content-section" id="bluetooth" data-module-view aria-labelledby="bluetooth-title" hidden>
+          <div class="section-heading">
+            <div>
+              <h2 id="bluetooth-title" data-i18n="nav_bluetooth">Bluetooth</h2>
+              <p data-i18n="bluetooth_subtitle">El ESP32 se anuncia como periférico BLE: desde aquí se enlaza el móvil, se le envían archivos y se reproduce multimedia con los controles del sistema.</p>
+            </div>
+            <span class="status-badge" id="bluetooth-badge" data-state="pending">Sin enlace</span>
+          </div>
+
+          <div class="native-grid">
+            <article class="panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 data-i18n="bluetooth_link_title">Enlace con el ESP32</h3>
+                  <p data-i18n="bluetooth_link_hint">Web Bluetooth necesita una página segura: abre el panel desde el túnel HTTPS o desde localhost.</p>
+                </div>
+                <button class="button button--quiet" id="bluetooth-refresh" type="button" data-i18n="bluetooth_refresh">Actualizar estado</button>
+              </div>
+              <div class="form-actions">
+                <button class="button" id="bluetooth-connect" type="button" data-i18n="bluetooth_connect">Conectar</button>
+                <button class="button" id="bluetooth-disconnect" type="button" data-i18n="bluetooth_disconnect" disabled>Desconectar</button>
+              </div>
+              <dl class="native-facts">
+                <div class="native-fact">
+                  <dt data-i18n="bluetooth_fact_device">Dispositivo</dt>
+                  <dd id="bluetooth-device">—</dd>
+                </div>
+                <div class="native-fact">
+                  <dt data-i18n="bluetooth_fact_service">Servicio</dt>
+                  <dd id="bluetooth-service">—</dd>
+                </div>
+                <div class="native-fact">
+                  <dt data-i18n="bluetooth_fact_chunk">Bloque máximo</dt>
+                  <dd id="bluetooth-chunk">—</dd>
+                </div>
+              </dl>
+              <p class="schedule-empty" id="bluetooth-requirements" hidden></p>
+            </article>
+
+            <article class="panel">
+              <div class="panel-heading">
+                <h3 data-i18n="bluetooth_state_title">Estado del dispositivo</h3>
+              </div>
+              <dl class="native-facts">
+                <div class="native-fact">
+                  <dt data-i18n="bluetooth_state_service">Servicio BLE</dt>
+                  <dd id="bluetooth-state">—</dd>
+                </div>
+                <div class="native-fact">
+                  <dt data-i18n="bluetooth_state_advertising">Anunciando</dt>
+                  <dd id="bluetooth-advertising">—</dd>
+                </div>
+                <div class="native-fact">
+                  <dt data-i18n="bluetooth_state_connected">Conectado</dt>
+                  <dd id="bluetooth-connected">—</dd>
+                </div>
+                <div class="native-fact">
+                  <dt data-i18n="bluetooth_state_name">Nombre</dt>
+                  <dd id="bluetooth-name">—</dd>
+                </div>
+                <div class="native-fact">
+                  <dt data-i18n="bluetooth_state_files">Ficheros recibidos</dt>
+                  <dd id="bluetooth-files">—</dd>
+                </div>
+                <div class="native-fact">
+                  <dt data-i18n="bluetooth_state_bytes">Bytes recibidos</dt>
+                  <dd id="bluetooth-bytes">—</dd>
+                </div>
+              </dl>
+            </article>
+          </div>
+
+          <article class="panel">
+            <div class="panel-heading">
+              <div>
+                <h3 data-i18n="bluetooth_send_title">Enviar archivos al ESP32</h3>
+                <p data-i18n="bluetooth_send_hint">Los archivos se copian por Bluetooth y se guardan en el almacenamiento privado de la sección. El límite por archivo es de 256 KiB.</p>
+              </div>
+            </div>
+            <div class="form-actions">
+              <label class="button" for="bluetooth-file-input" data-i18n="bluetooth_send_action">Elegir archivos</label>
+              <input id="bluetooth-file-input" type="file" multiple hidden>
+            </div>
+            <ul class="native-list" id="bluetooth-transfer-list"></ul>
+          </article>
+
+          <article class="panel">
+            <div class="panel-heading">
+              <h3 data-i18n="bluetooth_received_title">Archivos recibidos por el ESP32</h3>
+            </div>
+            <p class="schedule-empty" id="bluetooth-received-empty" data-i18n="bluetooth_received_empty" hidden>Todavía no hay archivos en el dispositivo.</p>
+            <ul class="native-list" id="bluetooth-received-list"></ul>
+          </article>
+
+          <article class="panel">
+            <div class="panel-heading">
+              <h3 data-i18n="bluetooth_player_title">Reproductor</h3>
+            </div>
+            <div class="native-player">
+              <audio id="bluetooth-audio" playsinline></audio>
+              <div class="native-player-info">
+                <strong id="bluetooth-player-title">Nada en reproducción</strong>
+                <span id="bluetooth-player-subtitle">Elige un archivo de la lista</span>
+              </div>
+              <div class="form-actions">
+                <button class="button" id="bluetooth-previous" type="button" title="Anterior" data-i18n-title="bluetooth_previous_title">⏮</button>
+                <button class="button" id="bluetooth-toggle" type="button" title="Reproducir" data-i18n-title="bluetooth_play_title">▶</button>
+                <button class="button" id="bluetooth-next" type="button" title="Siguiente" data-i18n-title="bluetooth_next_title">⏭</button>
+              </div>
+            </div>
+            <div class="form-actions">
+              <label class="button" for="bluetooth-local-input" data-i18n="bluetooth_add_local">Añadir música del móvil</label>
+              <input id="bluetooth-local-input" type="file" accept="audio/*,video/*" multiple hidden>
+            </div>
+            <ul class="native-list" id="bluetooth-playlist"></ul>
+          </article>
+
+          <p class="native-status" id="bluetooth-status" role="status" data-kind="info"></p>
+        </section>
+
+        <section class="module-view content-section" id="settings" data-module-view aria-labelledby="settings-title" hidden>
+          <div class="section-heading">
+            <div>
+              <h2 id="settings-title" data-i18n="nav_settings">Configuración</h2>
+              <p data-i18n="settings_subtitle">Módulos, acceso administrativo y preferencias del dispositivo.</p>
+            </div>
+          </div>
+
+          <div class="settings-grid">
+            <article class="panel modules-panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 data-i18n="modules">Módulos</h3>
+                  <p data-i18n="modules_hint">Activa o desactiva las secciones del panel. El estado se guarda en NVS.</p>
+                </div>
+                <button id="refresh-modules" class="button button--quiet" type="button" data-i18n="refresh">Actualizar</button>
+              </div>
+              <div id="module-list" class="module-list" aria-live="polite">
+                <p class="schedule-empty" data-i18n="loading_modules">Cargando módulos…</p>
+              </div>
+            </article>
+
+            <article class="panel installed-modules-panel" id="installed-modules-panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 data-i18n="installed_modules">Módulos instalados</h3>
+                  <p data-i18n="installed_modules_hint">Paquetes que se instalan sin recompilar el firmware. Los módulos nativos (Cámaras IP y Bluetooth) forman parte del firmware y no se pueden desinstalar.</p>
+                </div>
+                <button id="refresh-installed-modules" class="button button--quiet" type="button" data-i18n="refresh">Actualizar</button>
+              </div>
+              <div class="module-installer">
+                <label class="field">
+                  <span data-i18n="module_package">Paquete</span>
+                  <input id="module-package-input" type="file" accept=".zip,application/zip">
+                </label>
+                <label class="field">
+                  <span data-i18n="allowed_hosts">Hosts HTTP permitidos</span>
+                  <input id="module-allowed-hosts" type="text" placeholder="192.168.0.10, camara.local" autocomplete="off">
+                </label>
+                <button id="install-module" class="button" type="button" data-i18n="install">Instalar</button>
+                <p class="settings-note" data-i18n="install_module_hint">El paquete debe ser un ZIP con el manifiesto module.json. Los hosts indicados se añaden a los permitidos por el manifiesto.</p>
+              </div>
+              <div id="installed-module-list" class="module-list" aria-live="polite">
+                <p class="schedule-empty" data-i18n="loading_modules">Cargando módulos…</p>
+              </div>
+            </article>
+
+            <article class="panel tunnel-panel" id="tunnel-panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 data-i18n="tunnel_title">Túnel remoto</h3>
+                  <p data-i18n="tunnel_hint">Publica el panel fuera de la red local mediante un túnel inverso SSH.</p>
+                </div>
+                <button id="refresh-tunnel" class="button button--quiet" type="button" data-i18n="refresh">Actualizar</button>
+              </div>
+              <div class="tunnel-status">
+                <span class="tunnel-dot" id="tunnel-dot" data-state="disabled" aria-hidden="true"></span>
+                <strong id="tunnel-state" data-i18n="tunnel_state_disabled">Desactivado</strong>
+                <span class="tunnel-attempts" id="tunnel-attempts">0 intentos</span>
+              </div>
+              <p class="tunnel-detail" id="tunnel-detail" data-i18n="tunnel_detail_disabled">El túnel se configura al compilar el firmware y no está activo.</p>
+              <div class="tunnel-url-row" id="tunnel-url-row" hidden>
+                <code class="tunnel-url" id="tunnel-url"></code>
+                <div class="tunnel-url-actions">
+                  <button id="copy-tunnel-url" class="button button--quiet" type="button" data-i18n="copy_url">Copiar URL</button>
+                  <a id="open-tunnel-url" class="button" href="#" target="_blank" rel="noopener noreferrer" data-i18n="open_url">Abrir</a>
+                </div>
+              </div>
+              <p class="settings-note" id="tunnel-security-note">La URL pública exige las credenciales básicas del túnel y, además, el token de administración del panel.</p>
+            </article>
+
+            <article class="panel scheduler-settings-panel" id="scheduler-settings-panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 data-i18n="task_scheduler">Programador de tareas</h3>
+                  <p data-i18n="task_scheduler_hint">Zona horaria utilizada para interpretar las expresiones cron.</p>
+                </div>
+              </div>
+              <form id="timezone-form" class="timezone-form">
+                <label class="field">
+                  <span data-i18n="utc_offset">Desfase respecto de UTC (horas)</span>
+                  <input id="timezone-offset" name="timezone_offset_minutes" type="number" min="-12" max="14" step="0.25" required>
+                </label>
+                <div class="timezone-example">
+                  <span data-i18n="examples">Ejemplos</span>
+                  <code>Argentina: -3</code>
+                  <code>UTC: 0</code>
+                </div>
+                <button id="save-timezone" class="button" type="submit" data-i18n="save_offset">Guardar desfase</button>
+              </form>
+              <p class="settings-note"><span data-i18n="sntp_note_before">La hora base se sincroniza mediante SNTP con</span> <code>pool.ntp.org</code><span data-i18n="sntp_note_after">.</span></p>
+            </article>
+
+            <article class="panel language-panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 data-i18n="language">Idioma</h3>
+                  <p data-i18n="language_hint">Idioma de la interfaz del panel.</p>
+                </div>
+              </div>
+              <label class="field language-field">
+                <span data-i18n="language_field">Idioma de la interfaz</span>
+                <select id="locale-select" name="locale">
+                  <option value="es" data-i18n="language_es">Español</option>
+                  <option value="en" data-i18n="language_en">English</option>
+                  <option value="pt" data-i18n="language_pt">Português</option>
+                </select>
+              </label>
+            </article>
+
+            <article class="panel appearance-panel">
+              <div class="panel-heading">
+                <div>
+                  <h3 data-i18n="appearance">Apariencia</h3>
+                  <p data-i18n="appearance_hint">Tema y color de acento del panel.</p>
+                </div>
+              </div>
+              <div class="appearance-controls">
+                <div class="appearance-group">
+                  <span class="appearance-label" data-i18n="appearance_theme">Tema</span>
+                  <div class="theme-options" role="group" aria-label="Tema" data-i18n-aria-label="appearance_theme">
+                    <button class="theme-option" type="button" data-theme-option="light" aria-pressed="false">
+                      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <circle cx="12" cy="12" r="3.5" stroke="currentColor" stroke-width="1.6"/>
+                        <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                      </svg>
+                      <span data-i18n="theme_option_light">Claro</span>
+                    </button>
+                    <button class="theme-option" type="button" data-theme-option="dark" aria-pressed="true">
+                      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <path d="M20 15.2A8.5 8.5 0 0 1 8.8 4a8.5 8.5 0 1 0 11.2 11.2Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                      <span data-i18n="theme_option_dark">Oscuro</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="appearance-group">
+                  <span class="appearance-label" data-i18n="appearance_accent">Color de acento</span>
+                  <div class="accent-options" role="group" aria-label="Color de acento" data-i18n-aria-label="appearance_accent">
+                    <button class="accent-option" type="button" data-accent-option="cyan" aria-pressed="true">
+                      <span class="accent-swatch" aria-hidden="true"></span>
+                      <span data-i18n="accent_cyan">Azul</span>
+                    </button>
+                    <button class="accent-option" type="button" data-accent-option="emerald" aria-pressed="false">
+                      <span class="accent-swatch" aria-hidden="true"></span>
+                      <span data-i18n="accent_emerald">Verde</span>
+                    </button>
+                    <button class="accent-option" type="button" data-accent-option="violet" aria-pressed="false">
+                      <span class="accent-swatch" aria-hidden="true"></span>
+                      <span data-i18n="accent_violet">Violeta</span>
+                    </button>
+                    <button class="accent-option" type="button" data-accent-option="amber" aria-pressed="false">
+                      <span class="accent-swatch" aria-hidden="true"></span>
+                      <span data-i18n="accent_amber">Ámbar</span>
+                    </button>
+                    <button class="accent-option" type="button" data-accent-option="rose" aria-pressed="false">
+                      <span class="accent-swatch" aria-hidden="true"></span>
+                      <span data-i18n="accent_rose">Rosa</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <article class="panel access-panel" id="access-panel">
+              <div class="access-copy">
+                <span class="access-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <rect x="5" y="10" width="14" height="10" rx="2" stroke="currentColor" stroke-width="1.6"/>
+                    <path d="M8.5 10V7.5a3.5 3.5 0 0 1 7 0V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <div>
+                  <h3 data-i18n="admin_access">Acceso administrativo</h3>
+                  <p><span data-i18n="admin_access_before">Se requiere cuando</span> <code>ADMIN_TOKEN</code> <span data-i18n="admin_access_after">está configurado en el firmware.</span></p>
+                </div>
+              </div>
+              <div class="token-control">
+                <label for="token-input" data-i18n="admin_token">Token de administración</label>
+                <div class="token-row">
+                  <input id="token-input" type="password" autocomplete="off" placeholder="Introduce el token si es necesario" data-i18n-placeholder="token_placeholder">
+                  <button id="save-token" class="button" type="button" data-i18n="save_token">Guardar token</button>
+                </div>
+                <p class="token-status" id="token-status" data-i18n="token_not_required" hidden>Este firmware no exige un token de administración.</p>
+                <p><span data-i18n="token_session_before">Se conserva únicamente en</span> <code>sessionStorage</code> <span data-i18n="token_session_after">de esta pestaña.</span></p>
+              </div>
+            </article>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/js/sweetalert2.all.min.js?v=2" defer></script>
+  <script src="/js/app.js?v=2" defer></script>
+</body>
+</html>

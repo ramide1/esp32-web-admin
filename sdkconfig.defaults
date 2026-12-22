@@ -1,0 +1,127 @@
+# Hardware: NodeMCU-32S / classic ESP32 with 4 MB flash.
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_40M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
+
+# Reproducible custom flash layout.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+
+# Keep PHY initialization data in its partition, but restore the embedded
+# default automatically if the partition is empty or invalid. PlatformIO's
+# ESP-IDF upload target does not include phy_init_data.bin by default.
+CONFIG_ESP_PHY_INIT_DATA_IN_PARTITION=y
+CONFIG_ESP_PHY_DEFAULT_INIT_IF_INVALID=y
+
+# The NodeMCU-32S board uses a Boya flash chip.
+CONFIG_SPI_FLASH_SUPPORT_BOYA_CHIP=y
+
+# Runtime statistics used for per-core CPU load estimates.
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
+CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
+
+# Keep the HTTP application comfortably within the 2.5 MB app partition.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_HTTPD_MAX_URI_LEN=256
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=512
+
+# Save the response headers of the outgoing HTTP client (the one used by the
+# modules runtime). The module runtime reports the Content-Type of the
+# response, which tells a module if a camera returned an image or an HTML
+# error page. The header values are read with
+# esp_http_client_get_response_header(), which returns a pointer to memory
+# owned by the client: it must be copied, never freed.
+CONFIG_ESP_HTTP_CLIENT_SAVE_RESPONSE_HEADERS=y
+CONFIG_ESP_HTTP_CLIENT_MAX_SAVED_RESPONSE_HEADERS=8
+CONFIG_ESP_HTTP_CLIENT_MAX_RESPONSE_HEADER_SIZE=160
+
+# RAM budget. The device only serves a small administration panel, so the
+# default buffers and stacks are oversized. The values below were validated
+# on real hardware (Wi-Fi association, HTTP serving, TLS scheduler requests).
+# The main task opens the SQLite database, and the parser of SQLite needs
+# about 3.5 KB of stack, so it cannot stay at 4096 bytes.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+CONFIG_TCPIP_TASK_STACK_SIZE=2560
+
+# Wi-Fi buffers keep the IDF defaults (10 static + 32 dynamic RX and 32 dynamic
+# TX). Reducing them frees about 13 KB of heap, but the TLS handshake with
+# Cloudflare sends a four certificate chain (trycloudflare.com, WE1, GTS Root R4
+# and GlobalSign Root CA, about 3.5 KB) in a single burst. With a smaller pool
+# the burst overflows, esp-tls waits for the missing segments until the
+# select() timeout expires and the request ends with ESP_ERR_HTTP_CONNECT.
+# The TCP window (CONFIG_LWIP_TCP_WND_DEFAULT) has the same restriction.
+
+# The lwIP socket buffers keep their default size (5760 bytes). The scheduler
+# runs one request at a time, but a smaller receive window breaks the TLS
+# handshake with servers whose certificate chain is larger than the window
+# (Cloudflare sends about 3.5 KB: trycloudflare.com, WE1, GTS Root R4 and
+# GlobalSign Root CA), and the connection fails with ESP_ERR_HTTP_CONNECT.
+
+# The bootloader only needs to report errors.
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+CONFIG_BOOTLOADER_LOG_LEVEL=2
+
+# The panel only works as a Wi-Fi station, never as an access point.
+# Dropping the SoftAP code saves about 15 KB of flash.
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
+
+# Bluetooth Low Energy (NimBLE). The device is only a peripheral: the phone
+# links it from the Bluetooth module of the panel. The classic Bluetooth
+# controller and the central/broadcaster/observer roles are not compiled.
+# The NimBLE host is only linked when BLUETOOTH_ENABLED is on, so the rest of
+# the flash budget is untouched.
+CONFIG_BT_ENABLED=y
+CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
+CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY=n
+CONFIG_BTDM_CTRL_MODE_BTDM=n
+CONFIG_BT_BLUEDROID_ENABLED=n
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+# One connection is enough (the phone) and every connection costs 1 KB of
+# static DRAM in the controller.
+CONFIG_BTDM_CTRL_BLE_MAX_CONN=1
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+# The link is not paired: the GATT service is open, so the security manager
+# (pairing, bonding and its crypto) is not compiled. It saves about 40 KB of
+# flash.
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=n
+# A bigger MTU moves the files faster: the useful block is the MTU minus 3.
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=512
+# The host task writes the received files to LittleFS, so it needs more stack
+# than the default.
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=6144
+# The NimBLE traces are not needed in the panel: only warnings and errors are
+# kept, which saves about 8 KB of flash.
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+
+# The device is addressed by IPv4 inside the LAN; IPv6 is not used.
+CONFIG_LWIP_IPV6=n
+
+# TLS trust anchors for the scheduled HTTP client and for the tunnel client.
+# The reduced "common" bundle (40 roots) saves about 50 KB of flash, but it
+# leaves out authorities used by Cloudflare (www.cloudflare.com, api.trycloudflare.com
+# and h2.cftunnel.com fail with "No matching trusted root certificate found").
+# With the rebalanced partition there is room for the complete bundle (145 roots),
+# so the full set is used to avoid certificate verification failures.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=n
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+
+# The complete bundle of ESP-IDF still misses one anchor: the chain of
+# api.trycloudflare.com is trycloudflare.com -> WE1 (Google Trust Services) ->
+# GTS Root R4, and that GTS Root R4 is cross-signed by "GlobalSign Root CA"
+# (C=BE, O=GlobalSign nv-sa, OU=Root CA, CN=GlobalSign Root CA). That root was
+# removed from the NSS store and therefore is in neither cacrt_all.pem nor the
+# common subset, so the handshake ends with
+# "No matching trusted root certificate found" / ESP_ERR_HTTP_CONNECT.
+# The certificate is added from certs/globalsign_root_ca.pem (official copy
+# from secure.globalsign.com, SHA-256
+# EB:D4:10:40:E4:BB:3E:C7:42:C9:E3:81:D3:1E:F2:A4:1A:48:B6:68:5C:96:E7:CE:F3:C1:DF:6C:D4:33:1C:99).
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="certs/globalsign_root_ca.pem"
