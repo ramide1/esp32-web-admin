@@ -25,8 +25,15 @@ CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
 
 # Keep the HTTP application comfortably within the 2.5 MB app partition.
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
-CONFIG_HTTPD_MAX_URI_LEN=256
-CONFIG_HTTPD_MAX_REQ_HDR_LEN=512
+
+# HTTP request limits. A browser sends about 1 KB of headers for a plain page
+# load (User-Agent, Accept, Accept-Language, Sec-CH-UA, Sec-Fetch-*, the panel
+# token...), and with 512 bytes the server answered 431 "Header fields are too
+# long" and the panel never loaded. The buffer is allocated per request while
+# it is parsed, so 2 KB costs heap only during a request. The URI (with its
+# query string) lives in the same buffer, so it can use the 512 default again.
+CONFIG_HTTPD_MAX_URI_LEN=512
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
 
 # Save the response headers of the outgoing HTTP client (the one used by the
 # modules runtime). The module runtime reports the Content-Type of the
