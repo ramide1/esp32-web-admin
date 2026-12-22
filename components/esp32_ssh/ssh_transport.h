@@ -115,6 +115,13 @@ typedef struct {
     uint32_t receive_sequence;
     bool encrypted_out;
     bool encrypted_in;
+    // Cabecera del siguiente paquete ya descifrada y tamano total pendiente.
+    // Con el cifrado activo el flujo AES-CTR avanza al descifrar la cabecera:
+    // si el socket agota el tiempo de espera a mitad de paquete, la cabecera
+    // no se puede volver a descifrar y el paquete se termina en la siguiente
+    // llamada.
+    bool packet_header_ready;
+    size_t packet_total;
 
     psa_cipher_operation_t cipher_in;
     psa_cipher_operation_t cipher_out;

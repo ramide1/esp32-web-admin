@@ -1482,6 +1482,16 @@ esp_err_t CameraService::capture_keyframe(const std::string& url, const std::str
         close(fd);
         return ESP_FAIL;
     }
+    // El temporal se cierra y, si no se publica, se borra con el bloqueo del
+    // almacenamiento tomado: su limpieza tambien escribe en LittleFS.
+    struct UploadCleanup {
+        FileSystemService& storage;
+        TemporaryUpload& upload;
+        ~UploadCleanup() {
+            const auto storage_guard = storage.lock();
+            upload = TemporaryUpload{};
+        }
+    } upload_cleanup{storage_, upload};
 
     static const char start_code[4] = {0, 0, 0, 1};
     NalTracker tracker;
@@ -1505,6 +1515,10 @@ esp_err_t CameraService::capture_keyframe(const std::string& url, const std::str
             too_large = true;
             return false;
         }
+        // Cada bloque se escribe con el almacenamiento bloqueado: LittleFS no
+        // admite dos operaciones a la vez (el servicio Bluetooth tambien
+        // escribe). El bloqueo no cubre la espera de las tramas de vídeo.
+        const auto storage_guard = storage_.lock();
         if (upload.write(data, size) != ESP_OK) {
             write_failed = true;
             return false;
@@ -1662,7 +1676,12 @@ esp_err_t CameraService::capture_keyframe(const std::string& url, const std::str
     rtsp_exchange(reader, "TEARDOWN", url, user, password, "Session: " + session + "\r\n",
                   response, status, cseq);
 
-    const esp_err_t commit_result = upload.commit();
+    esp_err_t commit_result = ESP_OK;
+    {
+        const auto storage_guard = storage_.lock();
+        commit_result = upload.commit();
+        upload = TemporaryUpload{};
+    }
     close(fd);
     if (commit_result != ESP_OK) {
         ESP_LOGW(tag, "Unable to publish the capture %s", path.c_str());

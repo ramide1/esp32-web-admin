@@ -224,24 +224,36 @@ std::optional<ParsedUrl> parse_url(const std::string& url) {
 // que pueden acceder: el administrador los introduce desde la interfaz del
 // modulo. Los paquetes instalados se rigen solo por su manifiesto.
 std::vector<std::string> read_allowed_hosts(const FileSystemService& storage,
+                                             const SectionStore& sections,
                                              const std::string& module_id) {
     std::vector<std::string> hosts;
-    const std::string path = ModuleCatalog::data_directory(module_id) + "/allowed_hosts.json";
-    const auto storage_guard = storage.lock();
+    std::string content;
 
-    FILE* file = nullptr;
-    std::size_t size = 0;
-    if (storage.open_file(path, file, size) != ESP_OK || file == nullptr) {
-        return hosts;
-    }
-    if (size == 0 || size > 4096) {
+    // Los documentos JSON de las secciones del panel viven en NVS. La copia en
+    // LittleFS solo se consulta si la migracion aun no ha pasado por esta
+    // seccion (o si la seccion no existe y nunca se guardo nada).
+    const std::optional<std::string> stored = sections.read(module_id, "allowed_hosts.json");
+    if (stored.has_value()) {
+        content = *stored;
+    } else {
+        const std::string path =
+            ModuleCatalog::data_directory(module_id) + "/allowed_hosts.json";
+        const auto storage_guard = storage.lock();
+
+        FILE* file = nullptr;
+        std::size_t size = 0;
+        if (storage.open_file(path, file, size) != ESP_OK || file == nullptr) {
+            return hosts;
+        }
+        if (size == 0 || size > 4096) {
+            std::fclose(file);
+            return hosts;
+        }
+        content.assign(size, '\0');
+        const std::size_t read = std::fread(content.data(), 1, size, file);
         std::fclose(file);
-        return hosts;
+        content.resize(read);
     }
-    std::string content(size, '\0');
-    const std::size_t read = std::fread(content.data(), 1, size, file);
-    std::fclose(file);
-    content.resize(read);
 
     JsonPointer root(cJSON_ParseWithLength(content.data(), content.size()), &cJSON_Delete);
     if (!root || !cJSON_IsArray(root.get())) {
@@ -257,8 +269,8 @@ std::vector<std::string> read_allowed_hosts(const FileSystemService& storage,
     return hosts;
 }
 
-bool host_is_allowed(const FileSystemService& storage, const InstalledModule& module,
-                     const std::string& host) {
+bool host_is_allowed(const FileSystemService& storage, const SectionStore& sections,
+                     const InstalledModule& module, const std::string& host) {
     for (const std::string& candidate : module.allowed_hosts) {
         if (to_lower(candidate) == host) {
             return true;
@@ -267,7 +279,7 @@ bool host_is_allowed(const FileSystemService& storage, const InstalledModule& mo
     if (!module.builtin) {
         return false;
     }
-    for (const std::string& candidate : read_allowed_hosts(storage, module.id)) {
+    for (const std::string& candidate : read_allowed_hosts(storage, sections, module.id)) {
         if (to_lower(candidate) == host) {
             return true;
         }
@@ -711,7 +723,7 @@ InvokeResult ModuleRuntime::invoke_http(const InstalledModule& module, const std
         return failure(InvokeStatus::InvalidParameters, "invalid_url",
                        "La URL no es válida o no usa http/https");
     }
-    if (!host_is_allowed(storage_, module, parsed->host)) {
+    if (!host_is_allowed(storage_, sections_, module, parsed->host)) {
         return failure(InvokeStatus::PermissionDenied, "host_not_allowed",
                        "El módulo no puede acceder a ese host");
     }
@@ -743,6 +755,17 @@ InvokeResult ModuleRuntime::invoke_http(const InstalledModule& module, const std
     const std::optional<std::string> save_as = json_string(params, "save_as");
     std::optional<std::string> save_path;
     TemporaryUpload upload;
+    // Al salir del ambito, el temporal se cierra y, si no se ha publicado, se
+    // borra con el bloqueo del almacenamiento tomado: su limpieza tambien es
+    // una operacion sobre LittleFS.
+    struct UploadCleanup {
+        FileSystemService& storage;
+        TemporaryUpload& upload;
+        ~UploadCleanup() {
+            const auto storage_guard = storage.lock();
+            upload = TemporaryUpload{};
+        }
+    } upload_cleanup{storage_, upload};
     if (save_as.has_value() && !save_as->empty()) {
         const std::optional<std::string> full =
             ModuleCatalog::resolve_data_path(module.id, *save_as);
@@ -751,8 +774,6 @@ InvokeResult ModuleRuntime::invoke_http(const InstalledModule& module, const std
                            "La ruta de guardado no es válida");
         }
         save_path = full;
-        // El almacenamiento se bloquea mientras se escribe la respuesta: la
-        // peticion HTTP puede tardar, pero el fichero solo se escribe al final.
         const auto storage_guard = storage_.lock();
         const esp_err_t upload_result = storage_.begin_upload(*full, upload);
         if (upload_result != ESP_OK) {
@@ -882,6 +903,10 @@ InvokeResult ModuleRuntime::invoke_http(const InstalledModule& module, const std
             }
             payload.append(buffer, static_cast<std::size_t>(read));
         } else {
+            // Cada bloque se escribe con el almacenamiento bloqueado: LittleFS
+            // no admite dos operaciones a la vez (el servicio Bluetooth tambien
+            // escribe). El bloqueo no cubre la espera de la respuesta HTTP.
+            const auto storage_guard = storage_.lock();
             const esp_err_t write_result =
                 upload.write(buffer, static_cast<std::size_t>(read));
             if (write_result != ESP_OK) {
@@ -895,8 +920,15 @@ InvokeResult ModuleRuntime::invoke_http(const InstalledModule& module, const std
     // decide que hacer. Asi no se llenan los datos privados del modulo con
     // ficheros de cero bytes.
     const bool usable = status_code >= 200 && status_code < 400 && total > 0;
-    if (save_path.has_value() && usable) {
-        const esp_err_t commit_result = upload.commit();
+    if (save_path.has_value()) {
+        // La publicacion (o el descarte) del temporal va con el almacenamiento
+        // bloqueado.
+        const auto storage_guard = storage_.lock();
+        esp_err_t commit_result = ESP_OK;
+        if (usable) {
+            commit_result = upload.commit();
+        }
+        upload = TemporaryUpload{};
         if (commit_result != ESP_OK) {
             return failure(InvokeStatus::Failed, "storage_error",
                            "No se pudo guardar la respuesta");

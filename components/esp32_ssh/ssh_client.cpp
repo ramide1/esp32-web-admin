@@ -658,15 +658,27 @@ esp_err_t handle_channel_data(ssh_transport_t* transport, url_reader* urls,
                                           static_cast<uint32_t>(data_length));
     }
 
-    if (data_length > sizeof(channel->incoming) || channel->incoming_length != 0) {
+    // El socket local puede no aceptar el bloque anterior (send devuelve
+    // EAGAIN) mientras el servidor sigue enviando: los datos nuevos se
+    // acumulan detras de los pendientes. La ventana del canal limita el total
+    // sin reenviar al tamano del buffer, asi que tras compactar siempre cabe.
+    if (channel->incoming_offset > 0) {
+        const size_t remaining = channel->incoming_length - channel->incoming_offset;
+        if (remaining > 0) {
+            memmove(channel->incoming, channel->incoming + channel->incoming_offset,
+                    remaining);
+        }
+        channel->incoming_length = remaining;
+        channel->incoming_offset = 0;
+    }
+    if (data_length > sizeof(channel->incoming) - channel->incoming_length) {
         ESP_LOGW(tag, "Forwarded channel receive buffer is full");
         return ESP_ERR_INVALID_SIZE;
     }
     if (data_length > 0) {
-        memcpy(channel->incoming, data, data_length);
+        memcpy(channel->incoming + channel->incoming_length, data, data_length);
     }
-    channel->incoming_length = data_length;
-    channel->incoming_offset = 0;
+    channel->incoming_length += data_length;
     return ESP_OK;
 }
 
@@ -758,7 +770,10 @@ esp_err_t reject_channel_request(ssh_transport_t* transport, const uint8_t* mess
     }
     ssh_channel_t* channel = find_channel(transport, recipient);
     if (channel == nullptr) {
-        return ESP_ERR_INVALID_RESPONSE;
+        // Peticion de un canal que ya se cerro (el servidor puede seguir
+        // mandando mensajes suyos): no hay a quien contestar y la sesion no
+        // debe caerse por ello.
+        return ESP_OK;
     }
     uint8_t response[5];
     response[0] = SSH_MSG_CHANNEL_FAILURE;

@@ -800,6 +800,7 @@
       bluetooth_error_not_selected: "No se seleccionó ningún dispositivo.",
       bluetooth_error_device: "El dispositivo no expone el servicio esperado",
       bluetooth_error_command: "El dispositivo rechazó la orden",
+      bluetooth_error_timeout: "El dispositivo no respondió a tiempo",
       bluetooth_error_no_link: "No hay enlace Bluetooth",
       bluetooth_error_limit: "El archivo supera el límite de {limit}",
       bluetooth_error_play: "No se pudo reproducir el archivo",
@@ -1380,6 +1381,7 @@
       bluetooth_error_not_selected: "No device was selected.",
       bluetooth_error_device: "The device does not expose the expected service",
       bluetooth_error_command: "The device rejected the command",
+      bluetooth_error_timeout: "The device did not answer in time",
       bluetooth_error_no_link: "There is no Bluetooth link",
       bluetooth_error_limit: "The file exceeds the {limit} limit",
       bluetooth_error_play: "The file could not be played",
@@ -1960,6 +1962,7 @@
       bluetooth_error_not_selected: "Não foi selecionado nenhum dispositivo.",
       bluetooth_error_device: "O dispositivo não expõe o serviço esperado",
       bluetooth_error_command: "O dispositivo rejeitou a ordem",
+      bluetooth_error_timeout: "O dispositivo não respondeu a tempo",
       bluetooth_error_no_link: "Não há ligação Bluetooth",
       bluetooth_error_limit: "O ficheiro excede o limite de {limit}",
       bluetooth_error_play: "Não foi possível reproduzir o ficheiro",
@@ -6193,6 +6196,10 @@
     // Ordenes del protocolo BLE
     // -------------------------------------------------------------------------
 
+    // Una notificacion perdida no puede dejar la promesa de una orden colgada
+    // para siempre.
+    const COMMAND_TIMEOUT_MS = 10000;
+
     function onCommandNotification(event) {
       const text = new TextDecoder().decode(event.target.value || new ArrayBuffer(0));
       let payload = null;
@@ -6203,6 +6210,11 @@
       }
       const entry = link.queue.shift();
       if (!entry) return;
+      if (entry.settled) {
+        // Respuesta tardia de una orden que ya expiro: se descarta para no
+        // resolver la orden siguiente con los datos de esta.
+        return;
+      }
       if (payload?.ok) {
         entry.resolve(payload);
         return;
@@ -6216,13 +6228,35 @@
           reject(new Error(t("bluetooth_error_no_link")));
           return;
         }
-        link.queue.push({ resolve, reject });
+        const entry = { settled: false, resolve: null, reject: null, timer: 0 };
+        entry.resolve = (payload) => {
+          if (entry.settled) return;
+          entry.settled = true;
+          clearTimeout(entry.timer);
+          resolve(payload);
+        };
+        entry.reject = (error) => {
+          if (entry.settled) return;
+          entry.settled = true;
+          clearTimeout(entry.timer);
+          reject(error);
+        };
+        entry.timer = setTimeout(() => {
+          // La entrada se queda en la cola: si la respuesta llega tarde se
+          // descarta en orden y no se confunde con la orden siguiente.
+          entry.reject(new Error(t("bluetooth_error_timeout")));
+        }, COMMAND_TIMEOUT_MS);
+        link.queue.push(entry);
+
         const payload = JSON.stringify({ action, ...params });
         link.command
           .writeValueWithResponse(new TextEncoder().encode(payload))
           .catch((error) => {
-            const entry = link.queue.pop();
-            if (entry) entry.reject(error);
+            // La escritura fallo y no habra notificacion: se retira la propia
+            // entrada (no la ultima, puede haber otras ordenes detras).
+            const index = link.queue.indexOf(entry);
+            if (index >= 0) link.queue.splice(index, 1);
+            entry.reject(error);
           });
       });
     }

@@ -178,7 +178,9 @@ static int flash_read(sqlite3_file* file, void* buffer, int amount, sqlite3_int6
         return SQLITE_IOERR_READ;
     }
     if (received != amount) {
-        /* Lectura corta: SQLite la interpreta como fin de fichero. */
+        /* Lectura corta: SQLite la interpreta como fin de fichero y espera a
+         * ceros la parte que no se ha leido. */
+        memset((char*)buffer + received, 0, (size_t)amount - (size_t)received);
         return SQLITE_IOERR_SHORT_READ;
     }
     return SQLITE_OK;
@@ -190,9 +192,16 @@ static int flash_write(sqlite3_file* file, const void* buffer, int amount, sqlit
         return SQLITE_IOERR_WRITE;
     }
 
-    const ssize_t written = pwrite(handle->fd, buffer, (size_t)amount, (off_t)offset);
-    if (written != amount) {
-        return SQLITE_IOERR_WRITE;
+    /* El VFS de FAT puede escribir menos de lo pedido: se completa el resto
+     * antes de dar la escritura por fallida. */
+    size_t done = 0;
+    while (done < (size_t)amount) {
+        const ssize_t written = pwrite(handle->fd, (const char*)buffer + done,
+                                      (size_t)amount - done, (off_t)offset + (off_t)done);
+        if (written <= 0) {
+            return SQLITE_IOERR_WRITE;
+        }
+        done += (size_t)written;
     }
     return SQLITE_OK;
 }
@@ -316,7 +325,9 @@ static int flash_vfs_delete(sqlite3_vfs* vfs, const char* name, int sync_directo
     if (name == NULL) {
         return SQLITE_IOERR_DELETE;
     }
-    if (unlink(name) != 0) {
+    /* Borrar un fichero que ya no existe no es un error: SQLite borra el
+     * diario a ciegas y espera que la operacion sea idempotente. */
+    if (unlink(name) != 0 && errno != ENOENT) {
         return SQLITE_IOERR_DELETE;
     }
     return SQLITE_OK;
@@ -396,7 +407,9 @@ static int flash_vfs_current_time(sqlite3_vfs* vfs, double* time) {
     if (time == NULL) {
         return SQLITE_ERROR;
     }
-    *time = (double)unix_time_ms() / 86400000.0 + (double)SQLITE_JULIAN_UNIX_OFFSET_MS;
+    /* Dia juliano: milisegundos a dias mas el dia juliano del epoch Unix. */
+    *time = (double)unix_time_ms() / 86400000.0 +
+            (double)SQLITE_JULIAN_UNIX_OFFSET_MS / 86400000.0;
     return SQLITE_OK;
 }
 

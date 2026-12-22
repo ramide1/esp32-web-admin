@@ -612,6 +612,18 @@ void BluetoothService::on_connected(std::uint16_t connection_handle,
 }
 
 void BluetoothService::on_disconnected() {
+    // Una transferencia a medias se descarta: si no, el temporal quedaria
+    // abierto para siempre y la siguiente conexion lo tomaria por una
+    // transferencia en curso. La limpieza va con el almacenamiento bloqueado.
+    if (transfer_active_) {
+        const auto storage_guard = storage_.lock();
+        upload_ = TemporaryUpload{};
+        transfer_active_ = false;
+        upload_name_.clear();
+        upload_expected_ = 0;
+        upload_received_ = 0;
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
     connected_ = false;
     status_.connected = false;
@@ -710,6 +722,9 @@ void BluetoothService::handle_file_chunk(const char* payload, std::size_t length
         return;
     }
 
+    // Cada escritura va con el almacenamiento bloqueado: LittleFS no admite
+    // que dos tareas lo usen a la vez.
+    const auto storage_guard = storage_.lock();
     if (upload_received_ + length > kMaximumFileBytes) {
         ESP_LOGW(tag, "The file exceeds the maximum size over Bluetooth");
         upload_ = TemporaryUpload{};
@@ -717,10 +732,6 @@ void BluetoothService::handle_file_chunk(const char* payload, std::size_t length
         upload_name_.clear();
         return;
     }
-
-    // Cada escritura va con el almacenamiento bloqueado: LittleFS no admite
-    // que dos tareas lo usen a la vez.
-    const auto storage_guard = storage_.lock();
     const esp_err_t result = upload_.write(payload, length);
     if (result != ESP_OK) {
         ESP_LOGW(tag, "Unable to write the received file: %s", esp_err_to_name(result));

@@ -298,45 +298,61 @@ esp_err_t ssh_transport_receive(ssh_transport_t* transport, uint8_t** payload,
     }
 
     while (true) {
-        const size_t first_read = transport->encrypted_in ? cipher_block_size : 4;
-        esp_err_t result = fill_buffer(transport, first_read);
-        if (result != ESP_OK) {
-            return result;
-        }
-
-        uint8_t* packet = transport->read_buffer + transport->read_position;
-        if (transport->encrypted_in) {
-            size_t written = 0;
-            const psa_status_t status =
-                psa_cipher_update(&transport->cipher_in, packet, cipher_block_size, packet,
-                                  cipher_block_size, &written);
-            if (status != PSA_SUCCESS || written != cipher_block_size) {
-                ESP_LOGE(tag, "Unable to decrypt the packet header: %ld",
-                         static_cast<long>(status));
-                return ESP_FAIL;
-            }
-        }
-
-        const size_t packet_length = read_uint32(packet);
-        const size_t packet_size = packet_length + 4;
-        if (packet_length < 8 || packet_length > maximum_packet_size ||
-            packet_size < minimum_packet_size ||
-            (transport->encrypted_in && packet_size % cipher_block_size != 0) ||
-            (!transport->encrypted_in && packet_size % plain_block_size != 0)) {
-            ESP_LOGE(tag, "Invalid packet length: %u", static_cast<unsigned>(packet_length));
-            return ESP_ERR_INVALID_SIZE;
-        }
-
-        const size_t expected_mac = transport->encrypted_in ? mac_length : 0;
-        const size_t packet_total = packet_size + expected_mac;
-        if (transport->read_length - transport->read_position < packet_total) {
-            result = fill_buffer(transport, packet_total);
+        if (!transport->packet_header_ready) {
+            const size_t first_read = transport->encrypted_in ? cipher_block_size : 4;
+            const esp_err_t result = fill_buffer(transport, first_read);
             if (result != ESP_OK) {
+                return result;
+            }
+
+            uint8_t* header = transport->read_buffer + transport->read_position;
+            if (transport->encrypted_in) {
+                size_t written = 0;
+                const psa_status_t status =
+                    psa_cipher_update(&transport->cipher_in, header, cipher_block_size, header,
+                                      cipher_block_size, &written);
+                if (status != PSA_SUCCESS || written != cipher_block_size) {
+                    ESP_LOGE(tag, "Unable to decrypt the packet header: %ld",
+                             static_cast<long>(status));
+                    return ESP_FAIL;
+                }
+            }
+
+            const size_t packet_length = read_uint32(header);
+            const size_t packet_size = packet_length + 4;
+            if (packet_length < 8 || packet_length > maximum_packet_size ||
+                packet_size < minimum_packet_size ||
+                (transport->encrypted_in && packet_size % cipher_block_size != 0) ||
+                (!transport->encrypted_in && packet_size % plain_block_size != 0)) {
+                ESP_LOGE(tag, "Invalid packet length: %u",
+                         static_cast<unsigned>(packet_length));
+                return ESP_ERR_INVALID_SIZE;
+            }
+
+            const size_t expected_mac = transport->encrypted_in ? mac_length : 0;
+            transport->packet_total = packet_size + expected_mac;
+            transport->packet_header_ready = true;
+        }
+
+        const size_t packet_total = transport->packet_total;
+        if (transport->read_length - transport->read_position < packet_total) {
+            const esp_err_t result = fill_buffer(transport, packet_total);
+            if (result != ESP_OK) {
+                // La cabecera descifrada se conserva: la proxima llamada
+                // completa el paquete en vez de descifrarla otra vez.
                 return result;
             }
         }
 
-        packet = transport->read_buffer + transport->read_position;
+        transport->packet_header_ready = false;
+
+        // El tamano se recupera del total guardado: en la reanudacion ya no
+        // estan las variables locales que lo leyeron de la cabecera.
+        const size_t packet_size =
+            packet_total - (transport->encrypted_in ? mac_length : 0);
+        const size_t packet_length = packet_size - 4;
+
+        uint8_t* packet = transport->read_buffer + transport->read_position;
         transport->read_position += packet_total;
 
         if (transport->encrypted_in) {

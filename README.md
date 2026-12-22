@@ -1,297 +1,296 @@
-# Panel web experimental para ESP32
+# Experimental web panel for ESP32
 
-Proyecto de ejemplo construido con **PlatformIO**, **ESP-IDF nativo** y **C++**. No utiliza Arduino IDE ni APIs de Arduino.
+Example project built with **PlatformIO**, **native ESP-IDF** and **C++**. It does not use the Arduino IDE or the Arduino APIs.
 
-El ESP32 se conecta a una red Wi-Fi configurada, publica una interfaz web de administración y expone una API REST para consultar sus métricas, administrar los archivos almacenados en LittleFS (cualquier tipo de archivo), programar peticiones HTTP y activar o desactivar módulos del panel.
+The ESP32 connects to a configured Wi-Fi network, serves a web administration interface and exposes a REST API to read its metrics, manage the files stored in LittleFS (any file type), schedule HTTP requests and enable or disable panel modules.
 
-## Características
+## Features
 
-- Wi-Fi configurable mediante `.env`.
-- Nombre del sitio configurable mediante la variable `SITE_NAME`.
-- Política regulatoria de Wi-Fi configurable por país.
-- Diagnóstico de visibilidad del SSID y de reconexión en el monitor serie.
-- Servidor HTTP nativo de ESP-IDF (`esp_http_server`).
-- Almacenamiento persistente en una partición LittleFS.
-- Gestor de archivos con carpetas, rutas relativas, subida por streaming, reemplazo atómico, descarga y borrado recursivo.
-- Interfaz responsive sin CDN ni dependencias externas.
-- Métricas de RAM, PSRAM, CPU, uptime, tareas, flash y particiones.
-- Token de administración opcional para las APIs protegidas (`X-Admin-Token` o `Authorization: Bearer`).
-- Particiones reproducibles para NodeMCU-32S con 4 MB de flash.
-- Programador de tareas HTTP con expresiones cron de cinco campos.
-- Hora del dispositivo sincronizada por SNTP con `pool.ntp.org`.
-- Activación y desactivación de módulos desde Configuración, con estado persistente.
-- Interfaz multiidioma (español, inglés y portugués) con preferencia persistida en NVS.
-- Módulo **Registros** con base de datos SQLite incrustada en el firmware, en una partición FAT independiente con wear-levelling.
-- **Tablas propias**: el usuario define sus propias tablas y campos y guarda filas en ellas, con paginación.
-- **Copias de seguridad**: descarga de la base de datos SQLite como fichero `.db` y restauración de una copia anterior.
-- Tema claro/oscuro y cinco colores de acento, con preferencia persistida en el navegador.
-- Avisos y confirmaciones con SweetAlert2, servido desde los propios assets del panel.
-- **Túnel remoto**: cliente SSH inverso propio que publica el panel en Internet sin abrir puertos, con verificación de la clave del servidor, doble autenticación y el puerto reenviado enlazado solo en `localhost` del servidor remoto.
-- **Sistema de módulos**: paquetes frontend instalables en caliente (ZIP), con manifiesto, permisos por módulo y puente de acciones limitadas.
-- **Módulo integrado Cámaras IP**: descubrimiento ONVIF, perfiles, instantáneas, PTZ, sonda RTSP y vista previa (fotograma H.264 capturado por el ESP32 y decodificado en el navegador); además de cámaras HTTP simples.
-- **Módulo integrado Bluetooth**: enlace BLE con el móvil (Web Bluetooth), envío de archivos al ESP32 y reproductor con la Media Session API.
-- Recursos web minificados al publicarse: occupy menos espacio en LittleFS y en la flash.
+- Wi-Fi configurable through `.env`.
+- Site name configurable through the `SITE_NAME` variable.
+- Wi-Fi regulatory policy configurable per country.
+- SSID visibility and reconnection diagnostics in the serial monitor.
+- Native ESP-IDF HTTP server (`esp_http_server`).
+- Persistent storage on a LittleFS partition.
+- File manager with folders, relative paths, streaming uploads, atomic replacement, downloads and recursive deletion.
+- Responsive interface without CDNs or external dependencies.
+- RAM, PSRAM, CPU, uptime, tasks, flash and partition metrics.
+- Optional administration token for the protected APIs (`X-Admin-Token` or `Authorization: Bearer`).
+- Reproducible partitions for a NodeMCU-32S with 4 MB of flash.
+- HTTP task scheduler with five-field cron expressions.
+- Device clock synchronized over SNTP with `pool.ntp.org`.
+- Enabling and disabling of modules from Settings, with persistent state.
+- Multilingual interface (Spanish, English and Portuguese) with the preference persisted in NVS.
+- **Records** module with a SQLite database embedded in the firmware, on a separate FAT partition with wear-levelling.
+- **Custom tables**: the user defines their own tables and fields and stores rows in them, with pagination.
+- **Backups**: download the SQLite database as a `.db` file and restore a previous copy.
+- Light/dark theme and five accent colors, with the preference persisted in the browser.
+- Notifications and confirmations with SweetAlert2, served from the panel's own assets.
+- **Remote tunnel**: a purpose-built reverse SSH client that publishes the panel on the Internet without opening ports, with server key verification, double authentication and the forwarded port bound only on the remote server's `localhost`.
+- **Module system**: hot-installable frontend packages (ZIP), with a manifest, per-module permissions and a limited action bridge.
+- **Built-in IP cameras module**: ONVIF discovery, profiles, snapshots, PTZ, RTSP probe and preview (H.264 keyframe captured by the ESP32 and decoded in the browser), plus plain HTTP cameras.
+- **Built-in Bluetooth module**: BLE link with the phone (Web Bluetooth), file transfer to the ESP32 and a player built on the Media Session API.
+- Web assets minified when published: they take less space in LittleFS and in flash.
 
-## Interfaz
+## Interface
 
-La navegación principal se divide en módulos y un módulo de configuración:
+The main navigation is split into modules plus a settings module:
 
-| Entrada | Identificador | Contenido |
+| Entry | Identifier | Content |
 |---|---|---|
-| Resumen | `metrics` | Rendimiento del dispositivo: CPU, RAM, flash y uptime. |
-| Archivos | `files` | Explorador de carpetas: listado, subida, descarga, creación y borrado de archivos y directorios de LittleFS. |
-| Tareas programadas | `cron` | Alta, edición, pausa, borrado y ejecución manual de peticiones HTTP. |
-| Terminal | `terminal` | Consola con una lista cerrada de comandos de diagnóstico del dispositivo. |
-| Registros | `records` | Alta, edición y borrado de registros en SQLite, creación de tablas propias con sus campos y sus filas, y copias de seguridad de la base de datos. |
-| Cámaras IP | `cameras` | Descubrimiento ONVIF, perfiles, instantáneas, PTZ, sonda RTSP, vista previa (fotograma H.264) y cámaras HTTP. |
-| Bluetooth | `bluetooth` | Enlace BLE con el móvil, envío de archivos y reproductor multimedia. |
-| Configuración | `settings` | Módulos, acceso administrativo, [túnel remoto](#túnel-remoto-pinggy), idioma, apariencia y desfase horario del programador. |
+| Overview | `metrics` | Device performance: CPU, RAM, flash and uptime. |
+| Files | `files` | Folder explorer: listing, upload, download, creation and deletion of LittleFS files and directories. |
+| Scheduled tasks | `cron` | Create, edit, pause, delete and manually run HTTP requests. |
+| Terminal | `terminal` | Console with a closed list of device diagnostic commands. |
+| Records | `records` | Create, edit and delete records in SQLite, define custom tables with their fields and rows, and back up the database. |
+| IP cameras | `cameras` | ONVIF discovery, profiles, snapshots, PTZ, RTSP probe, preview (H.264 keyframe) and HTTP cameras. |
+| Bluetooth | `bluetooth` | BLE link with the phone, file transfer and media player. |
+| Settings | `settings` | Modules, administrative access, [remote tunnel](#remote-tunnel-pinggy), language, appearance and scheduler timezone offset. |
 
-`Configuración` vive en la parte inferior del menú lateral, justo encima del selector de tema, y no se puede desactivar: es el acceso a la lista de módulos. Los demás módulos se pueden activar o desactivar desde el panel **Módulos** de Configuración; los desactivados desaparecen del menú y su API responde `403`.
+`Settings` lives at the bottom of the sidebar, right above the theme selector, and cannot be disabled: it is the entry point to the module list. Every other module can be enabled or disabled from the **Modules** panel in Settings; disabled ones disappear from the menu and their API answers `403`.
 
-El propio módulo `Configuración` **no aparece** en esa lista de interruptores, porque no se puede desactivar: siempre está disponible desde el pie del menú lateral.
+The `Settings` module itself **does not appear** in that list of switches, because it cannot be disabled: it is always available from the bottom of the sidebar.
 
-### Módulos instalables
+### Installable modules
 
-Además de las secciones del panel, este admite **paquetes frontend instalables en caliente**. Un paquete es una carpeta con un manifiesto `module.json` y sus recursos (HTML, CSS, JavaScript), que se instala desde **Configuración → Módulos instalados** subiendo un ZIP.
+Besides the panel sections, it supports **hot-installable frontend packages**. A package is a folder with a `module.json` manifest and its assets (HTML, CSS, JavaScript), installed from **Settings → Installed modules** by uploading a ZIP.
 
-| Concepto | Comportamiento |
+| Concept | Behavior |
 |---|---|
-| Catálogo | `GET /api/modules/catalog` lista solo los paquetes instalados por el usuario y su estado. |
-| Instalación | El navegador abre el ZIP y sube sus ficheros con `PUT /api/files/modules/{id}/…`; después `POST /api/modules/install` valida el manifiesto y da de alta el módulo. |
-| Manifiesto | `module.json` declara `id`, `version`, `label`, `type`, `entry`, `style`, `script`, permisos y límites. |
-| Permisos | `storage`, `http`, `metrics`, `schedule`, `log`, `bluetooth` y `camera`; el backend los comprueba antes de ejecutar cada acción. |
-| Almacenamiento | Cada módulo tiene una carpeta privada (`modules/<id>/data/` para los paquetes y `private/<id>/data/` para las secciones del panel, fuera de la raíz web), con la cuota que declara el manifiesto. Los documentos JSON de las secciones del panel se guardan además en NVS. |
-| Puente | El módulo se ejecuta en un `iframe` aislado y pide acciones al panel anfitrión con `postMessage`; el panel las ejecuta con el token de administración. |
-| Altas y bajas | `GET /api/modules` unifica ambos: `origin: "builtin"` (secciones del panel, no desinstalables) e `origin: "installed"` (paquetes del usuario, que se pueden quitar). |
+| Catalog | `GET /api/modules/catalog` lists only the packages installed by the user and their state. |
+| Installation | The browser opens the ZIP and uploads its files with `PUT /api/files/modules/{id}/…`; then `POST /api/modules/install` validates the manifest and registers the module. |
+| Manifest | `module.json` declares `id`, `version`, `label`, `type`, `entry`, `style`, `script`, permissions and limits. |
+| Permissions | `storage`, `http`, `metrics`, `schedule`, `log`, `bluetooth` and `camera`; the backend checks them before running each action. |
+| Storage | Each module has a private folder (`modules/<id>/data/` for packages and `private/<id>/data/` for the panel sections, outside the web root), with the quota declared in the manifest. The JSON documents of the panel sections are also stored in NVS. |
+| Bridge | The module runs in an isolated `iframe` and asks the host panel for actions over `postMessage`; the panel runs them with the administration token. |
+| Registration | `GET /api/modules` merges both: `origin: "builtin"` (panel sections, which cannot be uninstalled) and `origin: "installed"` (user packages, which can be removed). |
 
-El marco del módulo se ejecuta con `sandbox="allow-scripts"`, sin acceso al mismo origen: no puede tocar el panel ni sus datos, solo hablar por el puente. El campo `"same_origin": true` del manifiesto **ya no se concede** (se ignora y se avisa en el log): con `allow-same-origin` el marco podría leer el token de administración y el DOM del panel. **Web Bluetooth** solo está disponible en la sección **Bluetooth** del panel, que no es un marco; un paquete usa la acción `bluetooth.status` para consultar el periférico.
+The module frame runs with `sandbox="allow-scripts"`, without same-origin access: it cannot touch the panel or its data, only talk through the bridge. The manifest's `"same_origin": true` field **is no longer granted** (it is ignored and a warning is logged): with `allow-same-origin` the frame could read the administration token and the panel DOM. **Web Bluetooth** is only available in the panel's **Bluetooth** section, which is not a frame; a package uses the `bluetooth.status` action to query the peripheral.
 
-La carpeta `modules/` de LittleFS queda reservada a los paquetes que instala el usuario. Al instalarlos aparecen en el menú lateral, como cualquier otra sección, y se quitan desde **Configuración → Módulos instalados**.
+The `modules/` folder in LittleFS is reserved for the packages the user installs. Once installed they show up in the sidebar like any other section, and they are removed from **Settings → Installed modules**.
 
-Dos secciones vienen **integradas** en el panel: su interfaz vive directamente en `index.html`, `app.css` y `app.js` (no hay iframe ni ficheros aparte), su descriptor está definido en C++ y no se pueden desinstalar. Se activan y desactivan desde el panel **Módulos** de Configuración, como las demás:
+Two sections ship **built in** to the panel: their interface lives directly in `index.html`, `app.css` and `app.js` (there is no iframe or separate files), their descriptor is defined in C++ and they cannot be uninstalled. They are enabled and disabled from the **Modules** panel in Settings, like the rest:
 
-- **Cámaras IP** (`cameras`): descubrimiento ONVIF por WS-Discovery, perfiles, instantáneas (`GetSnapshotUri`), control PTZ y URL RTSP (`GetStreamUri`); además de cámaras HTTP simples, de la sonda RTSP y de la vista previa (el ESP32 captura un fotograma clave H.264 y el navegador lo decodifica). El ESP32 no decodifica vídeo: la reproducción queda en el navegador.
-- **Bluetooth** (`bluetooth`): enlace BLE con el móvil, envío de archivos al ESP32 y reproductor multimedia.
+- **IP cameras** (`cameras`): ONVIF discovery over WS-Discovery, profiles, snapshots (`GetSnapshotUri`), PTZ control and RTSP URL (`GetStreamUri`); plus plain HTTP cameras, the RTSP probe and the preview (the ESP32 captures an H.264 keyframe and the browser decodes it). The ESP32 does not decode video: playback stays in the browser.
+- **Bluetooth** (`bluetooth`): BLE link with the phone, file transfer to the ESP32 and media player.
 
-Las dos hablan con el firmware con el runtime de acciones (`POST /api/modules/{id}/invoke` con `{"action":…,"params":…}`), igual que los paquetes del usuario, y guardan sus datos privados en `private/<id>/data/`, **fuera de la raíz web** (`/littlefs/private`): el gestor de archivos no las muestra y solo se llega a ellas con el token del panel.
+Both talk to the firmware through the action runtime (`POST /api/modules/{id}/invoke` with `{"action":…,"params":…}`), just like user packages, and keep their private data in `private/<id>/data/`, **outside the web root** (`/littlefs/private`): the file manager does not show them and they are only reachable with the panel token.
 
-Sus **documentos** (los ficheros JSON: la lista de cámaras, los hosts permitidos, la caché de Bluetooth y la lista de reproducción) se guardan en **NVS**, igual que las tareas programadas: un espacio de nombres por sección (`sec_cameras`, `sec_bluetooth`) y un blob JSON con la clave `state`. Al arrancar, el firmware mueve a NVS los documentos que quedaron en LittleFS. Los ficheros binarios (las instantáneas de las cámaras y el buzón de Bluetooth) siguen en `private/<id>/data/`.
+Their **documents** (the JSON files: the camera list, the allowed hosts, the Bluetooth cache and the playlist) are stored in **NVS**, like the scheduled tasks: one namespace per section (`sec_cameras`, `sec_bluetooth`) and a JSON blob under the `state` key. On boot, the firmware moves to NVS the documents left in LittleFS. Binary files (camera snapshots and the Bluetooth inbox) stay in `private/<id>/data/`.
 
-El diseño, la API y la hoja de ruta están en [`docs/MODULE_SYSTEM.md`](docs/MODULE_SYSTEM.md).
+The design, the API and the roadmap are in [`docs/MODULE_SYSTEM.md`](docs/MODULE_SYSTEM.md).
 
 ### Bluetooth (BLE)
 
-El firmware puede actuar como **periférico BLE** (NimBLE, sin emparejamiento) y publicar un servicio GATT propio:
+The firmware can act as a **BLE peripheral** (NimBLE, without pairing) and expose a custom GATT service:
 
-| Característica | UUID (sufijo `7d8f000N-4e2b-4c9e-9c1a-1f0d2b3c4d5e`) | Uso |
+| Characteristic | UUID (suffix `7d8f000N-4e2b-4c9e-9c1a-1f0d2b3c4d5e`) | Use |
 |---|---|---|
-| Servicio | `0001` | Servicio principal del dispositivo. |
-| Comandos | `0002` | Escritura y notificación: órdenes JSON y sus respuestas. |
-| Estado | `0003` | Lectura y notificación: estado del enlace y contadores. |
-| Ficheros | `0004` | Escritura: cabecera JSON `{"name","size"}` y bloques binarios. |
-| Lista de ficheros | `0005` | Lectura: ficheros recibidos por el ESP32. |
+| Service | `0001` | Main device service. |
+| Commands | `0002` | Write and notify: JSON commands and their responses. |
+| Status | `0003` | Read and notify: link state and counters. |
+| Files | `0004` | Write: JSON header `{"name","size"}` and binary chunks. |
+| File list | `0005` | Read: files received by the ESP32. |
 
-- El ESP32 se anuncia como `BLUETOOTH_DEVICE_NAME` (por defecto `ESP32 Admin`).
-- Los ficheros recibidos se guardan en el almacenamiento privado de la sección (`private/bluetooth/data/inbox`).
-- **Web Bluetooth exige un contexto seguro**: el enlace solo se puede establecer desde el túnel HTTPS o desde `localhost`. Con la IP de la red local el navegador no expone la API, aunque el ESP32 esté anunciándose.
+- The ESP32 advertises itself as `BLUETOOTH_DEVICE_NAME` (`ESP32 Admin` by default).
+- Received files are stored in the section's private storage (`private/bluetooth/data/inbox`).
+- **Web Bluetooth requires a secure context**: the link can only be established from the HTTPS tunnel or from `localhost`. Over the LAN IP the browser does not expose the API, even if the ESP32 is advertising.
 
-Se activa en tiempo de compilación con `BLUETOOTH_ENABLED=true`; con `false` el compilador elimina toda la ruta BLE (0 B de flash).
+It is enabled at build time with `BLUETOOTH_ENABLED=true`; with `false` the compiler removes the whole BLE path (0 B of flash).
 
-### Cámaras IP (ONVIF y RTSP)
+### IP cameras (ONVIF and RTSP)
 
-El módulo **Cámaras IP** trabaja con tres tipos de cámara: `http` (una imagen o un stream MJPEG), `onvif` y `rtsp`. El ESP32 **no decodifica vídeo**: descubre, consulta y fotografía; la reproducción en directo queda en el navegador.
+The **IP cameras** module works with three camera types: `http` (an image or an MJPEG stream), `onvif` and `rtsp`. The ESP32 **does not decode video**: it discovers, queries and takes snapshots; live playback stays in the browser.
 
-| Pieza | Dónde se ejecuta | Qué hace |
+| Piece | Where it runs | What it does |
 |---|---|---|
-| `camera.discover` | firmware | WS-Discovery por UDP: envía un `Probe` al grupo multicast `239.255.255.250:3702` **y a la dirección de difusión** `255.255.255.255:3702` (hay cámaras que solo contestan a la difusión) y recoge los `XAddrs` de las que responden. |
-| `camera.rtsp_probe` | firmware | Sonda RTSP: `OPTIONS` y `DESCRIBE`, con autenticación **Basic** o **Digest** (MD5 propio), y lectura del SDP (códec, resolución, fotogramas, transporte). |
-| `camera.capture` | firmware | Captura de un **fotograma clave**: `DESCRIBE`, `SETUP` (RTP sobre TCP intercalado), `PLAY` y reconstrucción del stream H.264 en Annex-B hasta el primer NAL de tipo IDR. El fichero queda en el almacenamiento privado de la sección. |
-| ONVIF (SOAP) | la sección del panel (JavaScript) | `GetServices`, `GetProfiles`, `GetStreamUri`, `GetSnapshotUri` y control PTZ (`ContinuousMove`, `ContinuousZoom`, `Stop`), todo con la acción `http.request` del runtime. |
-| Vista previa | la sección del panel (JavaScript) | Descarga el fotograma capturado y lo decodifica con **WebCodecs** (`VideoDecoder`): el NAL se pasa en formato AVCC y la descripción `avcC` se construye con el SPS y el PPS del propio stream. |
+| `camera.discover` | firmware | WS-Discovery over UDP: sends a `Probe` to the multicast group `239.255.255.250:3702` **and to the broadcast address** `255.255.255.255:3702` (some cameras only answer the broadcast) and collects the `XAddrs` of the cameras that respond. |
+| `camera.rtsp_probe` | firmware | RTSP probe: `OPTIONS` and `DESCRIBE`, with **Basic** or **Digest** authentication (own MD5), and SDP parsing (codec, resolution, frame rate, transport). |
+| `camera.capture` | firmware | **Keyframe** capture: `DESCRIBE`, `SETUP` (RTP over interleaved TCP), `PLAY` and reconstruction of the H.264 stream in Annex-B up to the first IDR NAL. The file is stored in the section's private storage. |
+| ONVIF (SOAP) | the panel section (JavaScript) | `GetServices`, `GetProfiles`, `GetStreamUri`, `GetSnapshotUri` and PTZ control (`ContinuousMove`, `ContinuousZoom`, `Stop`), all through the runtime's `http.request` action. |
+| Preview | the panel section (JavaScript) | Downloads the captured keyframe and decodes it with **WebCodecs** (`VideoDecoder`): the NAL is passed in AVCC format and the `avcC` description is built from the stream's own SPS and PPS. |
 
-- El SOAP ONVIF se autentica con **WS-Security UsernameToken** (`PasswordDigest` con SHA-1). El sello se calcula en JavaScript puro porque `crypto.subtle` no existe en un contexto no seguro (el panel servido por la IP de la red local). Las cámaras que piden autenticación HTTP Basic/Digest sobre el propio SOAP no son compatibles: el módulo lo indica con un mensaje claro.
-- El descubrimiento, la sonda RTSP y la captura viven en el firmware (`src/camera/camera_service.cpp`) porque necesitan sockets UDP multicast y TCP crudos, que no caben en la acción `http.request`.
-- El digest RTSP usa un MD5 implementado en el propio servicio: mbedtls 4.x solo expone MD5 como API privada y el hash por PSA no es fiable en este ESP32.
-- Las instantáneas se descargan con `http.request` (`binary` + `save_as`) al almacenamiento privado de la sección y se muestran como URL de datos: la imagen no pasa por la memoria del ESP32.
-- Al dar de alta una cámara ONVIF el panel **captura su primera instantánea** y la pinta en la tarjeta. Si la cámara no la entrega (su servicio responde con un error), la tarjeta y el estado muestran el motivo en vez de quedarse con el marcador «Sin imagen».
-- El descubrimiento tarda hasta **6 s**: la respuesta de la segunda cámara llegó 2,8 s después de la sonda.
-- Cada cámara declara sus credenciales en su configuración privada; el ESP32 solo descarga de los **hosts permitidos** que guarda la sección.
+- ONVIF SOAP authenticates with **WS-Security UsernameToken** (`PasswordDigest` with SHA-1). The seal is computed in pure JavaScript because `crypto.subtle` does not exist in a non-secure context (the panel served over the LAN IP). Cameras that demand HTTP Basic/Digest authentication on the SOAP request itself are not supported: the module says so with a clear message.
+- Discovery, the RTSP probe and the capture live in the firmware (`src/camera/camera_service.cpp`) because they need raw multicast UDP and TCP sockets, which do not fit in the `http.request` action.
+- RTSP digest uses an MD5 implemented inside the service: mbedtls 4.x only exposes MD5 as a private API and the PSA hash is not reliable on this ESP32.
+- Snapshots are downloaded with `http.request` (`binary` + `save_as`) into the section's private storage and displayed as data URLs: the image never goes through the ESP32's memory.
+- When an ONVIF camera is added, the panel **captures its first snapshot** and paints it on the card. If the camera does not deliver it (its service answers with an error), the card and the status show the reason instead of keeping the "No image" placeholder.
+- Discovery can take up to **6 s**: the second camera answered 2.8 s after the probe.
+- Each camera keeps its credentials in its own private configuration; the ESP32 only downloads from the **allowed hosts** stored by the section.
 
-#### Vista previa (fotograma H.264)
+#### Preview (H.264 keyframe)
 
-El botón **Vista previa** de cada cámara RTSP u ONVIF pide al ESP32 un fotograma y lo pinta en la tarjeta:
+The **Preview** button of each RTSP or ONVIF camera asks the ESP32 for a keyframe and paints it on the card:
 
-1. El firmware abre la sesión RTSP (`SETUP` con `Transport: RTP/AVP/TCP;unicast;interleaved=0-1`) y reconstruye el stream en **Annex-B** con el mismo criterio que `ffmpeg` (`rtpdec_h264`): los NAL simples y los agregados (STAP-A) se copian tal cual y los fragmentos (FU-A) se unen recoupriendo la cabecera del NAL. Hay cámaras que meten el Annex-B **dentro** de los fragmentos, así que el fotograma clave se detecta por el código de inicio, no por el tipo del fragmento.
-2. La captura se corta en el primer NAL de tipo **IDR** y se guarda en `private/cameras/data/capturas/<nombre>.h264` (tope: **160 KiB**; un IDR de 720p ocupa unos 115 KiB).
-3. El navegador descarga el fichero, lee el SPS y el PPS, monta la descripción `avcC` y decodifica el fotograma con `VideoDecoder`; la imagen se pinta en un `<canvas>`.
+1. The firmware opens the RTSP session (`SETUP` with `Transport: RTP/AVP/TCP;unicast;interleaved=0-1`) and rebuilds the stream in **Annex-B** using the same criteria as `ffmpeg` (`rtpdec_h264`): single NAL units and aggregates (STAP-A) are copied as-is and fragments (FU-A) are joined by rewriting the NAL header. Some cameras put the Annex-B start code **inside** the fragments, so the keyframe is detected by the start code, not by the fragment type.
+2. The capture stops at the first **IDR** NAL and is saved to `private/cameras/data/capturas/<name>.h264` (limit: **160 KiB**; a 720p IDR takes about 115 KiB).
+3. The browser downloads the file, reads the SPS and PPS, assembles the `avcC` description and decodes the frame with `VideoDecoder`; the image is painted on a `<canvas>`.
 
-- Las capturas son **transitorias**: el panel borra el fichero en cuanto lo ha descargado y el firmware borra las capturas H.264 anteriores antes de capturar otra, así que la flash no se llena (queda solo la última).
-- La captura ocupa la tarea HTTP del servidor unos **2–4 s** (igual que la sonda RTSP).
-- Si el navegador no admite WebCodecs, el panel lo dice y no intenta nada más.
+- Captures are **transient**: the panel deletes the file as soon as it has downloaded it and the firmware deletes the previous H.264 captures before capturing another one, so flash does not fill up (only the last one remains).
+- The capture occupies the server's HTTP task for about **2–4 s** (same as the RTSP probe).
+- If the browser does not support WebCodecs, the panel says so and does nothing else.
 
+### Interface language
 
-### Idioma de la interfaz
+The panel speaks Spanish, English and Portuguese. The language is chosen in **Settings → Language** and stored in NVS (`settings` / `locale`), so the device keeps the preference across reboots.
 
-El panel habla español, inglés y portugués. El idioma se elige en **Configuración → Idioma** y se guarda en NVS (`settings` / `locale`), de modo que el dispositivo conserva la preferencia entre reinicios.
-
-- El valor almacenado en el dispositivo es el que manda: al cargar la página, el panel consulta `GET /api/settings/locale` y adopta ese idioma.
-- `localStorage` guarda el último idioma usado como caché, para que la interfaz no parpadee en español antes de responder el dispositivo.
-- El HTML conserva el texto español como contenido de reserva: si el diccionario no tiene una clave, se muestra el texto original y el panel sigue siendo utilizable.
-- El diccionario y el runtime (`t()`, `applyTranslations()`) viven dentro de `src/assets/js/app.js`, sin archivos adicionales, para no romper los dispositivos ya aprovisionados.
+- The value stored on the device wins: when the page loads, the panel queries `GET /api/settings/locale` and adopts that language.
+- `localStorage` keeps the last used language as a cache, so the interface does not flash in Spanish before the device answers.
+- The HTML keeps the Spanish text as fallback content: if the dictionary lacks a key, the original text is shown and the panel remains usable.
+- The dictionary and the runtime (`t()`, `applyTranslations()`) live inside `src/assets/js/app.js`, with no extra files, so already provisioned devices keep working.
 
 ### Terminal
 
-El módulo **Terminal** expone una consola con un subconjunto de comandos de diagnóstico. **No hay shell detrás**: la línea se divide en palabras y se despacha a una lista cerrada de comandos, de modo que el dispositivo nunca entrega la línea a un intérprete del sistema. No se admiten tuberías, redirecciones, comodines ni sustitución de variables.
+The **Terminal** module exposes a console with a subset of diagnostic commands. **There is no shell behind it**: the line is split into words and dispatched to a closed list of commands, so the device never hands the line to a system interpreter. Pipes, redirections, wildcards and variable substitution are not supported.
 
-| Comando | Qué hace |
+| Command | What it does |
 |---|---|
-| `help` | Lista los comandos admitidos. |
-| `echo <texto>` | Repite el texto indicado. |
-| `clear` | Limpia la pantalla (lo aplica la interfaz). |
-| `uptime` | Tiempo de funcionamiento y frecuencia de CPU. |
-| `memory` | Heap total, libre, mínimo y bloque mayor; PSRAM si existe. |
-| `disk` | Uso de LittleFS. |
-| `system` | Chip, revisión, cores, carga de CPU, flash y tareas. |
-| `tasks` | Número de tareas FreeRTOS. |
-| `partitions` | Mapa de particiones de la flash. |
-| `ls [ruta]` | Lista el contenido de una carpeta. |
-| `cat <ruta>` | Muestra un archivo (máximo 2 KB). |
-| `mkdir <ruta>` | Crea una carpeta. |
-| `rm <ruta>` | Elimina un archivo o una carpeta (los recursos del sistema están protegidos). |
-| `modules` | Estado de los módulos del panel. |
-| `schedules` | Tareas programadas configuradas. |
-| `timezone` | Desfase horario del programador. |
-| `locale` | Idioma de la interfaz. |
-| `date` | Fecha y hora del dispositivo. |
-| `version` | Versión de ESP-IDF con la que se compiló el firmware. |
+| `help` | Lists the supported commands. |
+| `echo <text>` | Repeats the given text. |
+| `clear` | Clears the screen (applied by the interface). |
+| `uptime` | Uptime and CPU frequency. |
+| `memory` | Total, free and minimum heap and largest block; PSRAM if present. |
+| `disk` | LittleFS usage. |
+| `system` | Chip, revision, cores, CPU load, flash and tasks. |
+| `tasks` | Number of FreeRTOS tasks. |
+| `partitions` | Flash partition map. |
+| `ls [path]` | Lists the contents of a folder. |
+| `cat <path>` | Shows a file (2 KB maximum). |
+| `mkdir <path>` | Creates a folder. |
+| `rm <path>` | Deletes a file or folder (system assets are protected). |
+| `modules` | State of the panel modules. |
+| `schedules` | Configured scheduled tasks. |
+| `timezone` | Scheduler timezone offset. |
+| `locale` | Interface language. |
+| `date` | Device date and time. |
+| `version` | ESP-IDF version the firmware was built with. |
 
-La API está **protegida** con el mismo token Bearer que el resto del panel y responde `403 module_disabled` si el módulo Terminal está desactivado.
+The API is **protected** with the same Bearer token as the rest of the panel and answers `403 module_disabled` if the Terminal module is disabled.
 
-### Registros (SQLite)
+### Records (SQLite)
 
-El módulo **Registros** guarda filas en una base de datos SQLite real, incrustada en el firmware como componente propio (`components/esp32_sqlite`). La base de datos vive en una **partición FAT independiente** (`db`, 512 KiB) montada en `/db`, con el fichero de datos en `/db/records.db`. Al estar fuera de la raíz web, no se puede publicar ni descargar desde el explorador de archivos.
+The **Records** module stores rows in a real SQLite database, embedded in the firmware as its own component (`components/esp32_sqlite`). The database lives on a **separate FAT partition** (`db`, 512 KiB) mounted at `/db`, with the data file at `/db/records.db`. Being outside the web root, it cannot be published or downloaded from the file explorer.
 
-#### Por qué la base de datos no está en LittleFS
+#### Why the database is not in LittleFS
 
-La primera versión guardaba `records.db` dentro de LittleFS y era inservible: LittleFS es *copy-on-write*, así que **cada escritura aleatoria copia el resto del fichero**. Un `UPDATE` sobre una base de 88 KiB tardaba 3,4 s y el coste crecía con el tamaño de la base; con cientos de filas el módulo se quedaba bloqueado y el sistema de archivos se corrompía al llenarse.
+The first version kept `records.db` inside LittleFS and was unusable: LittleFS is *copy-on-write*, so **every random write copies the rest of the file**. An `UPDATE` on an 88 KiB database took 3.4 s and the cost grew with the database size; with hundreds of rows the module hung and the filesystem was corrupted when it filled up.
 
-La solución es una partición FAT con *wear-levelling* (`esp_vfs_fat_spiflash_mount_rw_wl`): las escrituras van directamente al sector y el wear-levelling reparte el desgaste entre los bloques de la flash. El volumen FAT usa sectores de 4096 B, el mismo tamaño que el sector del wear-levelling.
+The solution is a FAT partition with *wear-levelling* (`esp_vfs_fat_spiflash_mount_rw_wl`): writes go straight to the sector and wear-levelling spreads the wear across the flash blocks. The FAT volume uses 4096 B sectors, the same size as the wear-levelling sector.
 
-| Partición | Antes (LittleFS) | Ahora (FAT + wear-levelling) |
+| Partition | Before (LittleFS) | Now (FAT + wear-levelling) |
 |---|---|---|
-| Escritura de 4 KiB | copia el resto del fichero | escribe solo el sector |
-| `UPDATE` de una fila | 3,4 s (y growing) | ~0,9 s |
-| Migración de una tabla | 4,8 s | ~1,9 s |
-| Integridad ante corte de luz | se corrompe | diario de rollback en disco |
+| 4 KiB write | copies the rest of the file | writes only the sector |
+| `UPDATE` of one row | 3.4 s (and growing) | ~0.9 s |
+| Table migration | 4.8 s | ~1.9 s |
+| Power-loss integrity | gets corrupted | rollback journal on disk |
 
-El VFS de SQLite sobre FAT es propio (`components/esp32_sqlite/sqlite_flash_vfs.c`) porque el de ESP-IDF no sirve: al leer más allá del final del fichero, `vfs_fat_pread` deja el puntero al final y el resto sale como `0xFF`, que SQLite interpreta como una cabecera corrupta («file is not a database»). El VFS propio comprueba el tamaño con `fstat` antes de leer y devuelve `SQLITE_IOERR_SHORT_READ` si el offset se sale.
+SQLite's VFS on top of FAT is custom (`components/esp32_sqlite/sqlite_flash_vfs.c`) because the ESP-IDF one does not work: when reading past the end of the file, `vfs_fat_pread` leaves the pointer at the end and the rest comes back as `0xFF`, which SQLite interprets as a corrupt header ("file is not a database"). The custom VFS checks the size with `fstat` before reading and returns `SQLITE_IOERR_SHORT_READ` when the offset is out of range.
 
-#### Modo de diario y transacciones
+#### Journal mode and transactions
 
-- `journal_mode=PERSIST`: el diario de rollback se guarda **en disco**, así que un corte de luz en mitad de una transacción deja la base coherente. En modo `PERSIST` el fichero del diario se crea una vez y se reutiliza, de modo que no hay que borrarlo al terminar cada transacción (borrar ficheros de nombre largo —`records.db-journal`— en esta FAT es frágil).
-- `synchronous=NORMAL` y `temp_store=MEMORY`: la página modificada se sincroniza al final de la transacción.
-- Cada operación del CRUD se envuelve en **una única transacción explícita** (`BEGIN IMMEDIATE` … `COMMIT`). Sin esto SQLite abre y cierra una transacción por sentencia, y cada una paga su diario y su sincronización: en FAT eso multiplicaba por más de dos el coste de crear o editar una tabla.
+- `journal_mode=PERSIST`: the rollback journal is kept **on disk**, so a power loss in the middle of a transaction leaves the database consistent. In `PERSIST` mode the journal file is created once and reused, so it does not have to be deleted at the end of each transaction (deleting long-named files —`records.db-journal`— on this FAT is fragile).
+- `synchronous=NORMAL` and `temp_store=MEMORY`: the modified page is synced at the end of the transaction.
+- Every CRUD operation is wrapped in **one explicit transaction** (`BEGIN IMMEDIATE` … `COMMIT`). Without it SQLite opens and closes a transaction per statement, and each one pays its journal and sync: on FAT that more than doubled the cost of creating or editing a table.
 
-#### Tablas propias
+#### Custom tables
 
-Además de la tabla `records` fija, el usuario puede crear sus propias tablas con los campos que necesite (texto, número, booleano y fecha) y gestionarlas desde **Registros → Tablas propias**:
+Besides the fixed `records` table, the user can create their own tables with the fields they need (text, number, boolean and date) and manage them from **Records → Custom tables**:
 
-- Cada tabla tiene nombre, descripción y hasta 8 campos; cada campo, nombre, tipo y si es obligatorio.
-- Editar los campos de una tabla **migra** el esquema: se crea la tabla nueva con los datos copiados y se conserva la versión anterior, sin perder filas.
-- Límites: 8 tablas, 8 campos por tabla, 500 filas por tabla y 256 caracteres por valor de texto.
-- Las filas se listan **paginadas** (`limit`/`offset`, 100 por página), de modo que se pueden recorrer tablas con hasta 500 filas.
+- Each table has a name, a description and up to 8 fields; each field has a name, a type and whether it is required.
+- Editing a table's fields **migrates** the schema: the new table is created with the data copied over and the previous version is kept, without losing rows.
+- Limits: 8 tables, 8 fields per table, 500 rows per table and 256 characters per text value.
+- Rows are listed **paginated** (`limit`/`offset`, 100 per page), so tables with up to 500 rows can be browsed.
 
-El esquema de las tablas propias se guarda en SQLite (`record_tables` y `record_table_fields`) y los datos de cada tabla en una tabla física propia (`rt_<id>_<versión>`), con columnas `c1`, `c2`…: la definición lógica (nombre y tipo de cada campo) vive en el esquema, no en los nombres de columna.
+The schema of the custom tables is stored in SQLite (`record_tables` and `record_table_fields`) and each table's data in its own physical table (`rt_<id>_<version>`), with columns `c1`, `c2`…: the logical definition (name and type of each field) lives in the schema, not in the column names.
 
-#### Copias de seguridad
+#### Backups
 
-El panel **Registros → Copia de seguridad** permite descargar la base de datos del dispositivo y restaurar una copia anterior.
+**Records → Backup** lets you download the device database and restore a previous copy.
 
-- **Descarga** (`GET /api/database/backup`): se copia el fichero `/db/records.db` con el mutex del servicio tomado, de modo que el contenido corresponde siempre a una base coherente. La respuesta es binaria (`application/octet-stream`) con `Content-Disposition: attachment` y el nombre `records-AAAAMMDD-HHMMSS.db`; si el reloj todavía no está sincronizado por SNTP, el nombre es `records.db`. Se envía por partes (`Transfer-Encoding: chunked`), sin `Content-Length`.
-- **Restauración** (`POST /api/database/restore`): el cuerpo es el binario de la copia. La subida se guarda primero en `/db/restore-upload.db` y después se sustituye la base de datos en vivo.
+- **Download** (`GET /api/database/backup`): the `/db/records.db` file is copied with the service mutex held, so the content always corresponds to a consistent database. The response is binary (`application/octet-stream`) with `Content-Disposition: attachment` and the name `records-YYYYMMDD-HHMMSS.db`; if the clock is not yet synchronized by SNTP, the name is `records.db`. It is sent in chunks (`Transfer-Encoding: chunked`), without `Content-Length`.
+- **Restore** (`POST /api/database/restore`): the body is the binary backup. The upload is first stored in `/db/restore-upload.db` and then the live database is replaced.
 
-El proceso de restauración, en detalle:
+The restore process, in detail:
 
-1. Se comprueba la **estructura** del fichero (cabecera `SQLite format 3`, tamaño de página válido y número de páginas coherente con el tamaño). Si no la supera, la base actual se queda intacta y la API responde `400 invalid_backup`.
-2. Se cierra la conexión y se borra el diario `records.db-journal`, que pertenece a la base anterior.
-3. La base actual se aparta con un **renombrado** a `/db/records.previous` (no ocupa espacio: es el mismo fichero) y la copia subida se renombra a `/db/records.db`.
-4. Se abre la base restaurada con la conexión normal del servicio. Si no se puede abrir, se deshace el cambio: se borra la base nueva, se renombra `records.previous` de vuelta y se reabre la anterior.
-5. Si todo va bien, se borra `records.previous`.
+1. The file **structure** is checked (`SQLite format 3` header, valid page size and page count consistent with the size). If it does not pass, the current database stays untouched and the API answers `400 invalid_backup`.
+2. The connection is closed and the `records.db-journal` journal is deleted, since it belongs to the previous database.
+3. The current database is moved aside with a **rename** to `/db/records.previous` (it takes no space: it is the same file) and the uploaded copy is renamed to `/db/records.db`.
+4. The restored database is opened with the service's normal connection. If it cannot be opened, the change is undone: the new database is deleted, `records.previous` is renamed back and the previous one is reopened.
+5. If everything works, `records.previous` is deleted.
 
-La copia **no se valida con una segunda conexión SQLite**: la biblioteca está compilada sin soporte de hilos (`SQLITE_THREADSAFE=0`) y el servicio garantiza una sola conexión activa. Abrir la copia en paralelo provocaba un Guru Meditation (`Core 1 LoadProhibited`) dentro de `btreeCursor`. Por eso la validación se hace con la estructura del fichero y, si el contenido está corrupto, se detecta al abrir la base restaurada, que es el momento en que se puede volver atrás sin perder datos.
+The backup is **not validated with a second SQLite connection**: the library is compiled without thread support (`SQLITE_THREADSAFE=0`) and the service guarantees a single active connection. Opening the copy in parallel caused a Guru Meditation (`Core 1 LoadProhibited`) inside `btreeCursor`. That is why validation relies on the file structure and, if the content is corrupt, it is detected when opening the restored database, which is the moment when it can be rolled back without losing data.
 
-Si el dispositivo se apaga entre los dos renombrados, al arrancar se recupera: si falta `records.db` pero existe `records.previous`, se renombra de vuelta. La copia temporal `restore-upload.db` se borra al arrancar, porque una subida interrumpida no sirve para nada.
+If the device powers off between the two renames, it recovers on boot: if `records.db` is missing but `records.previous` exists, it is renamed back. The `restore-upload.db` temporary copy is deleted on boot, because an interrupted upload is useless.
 
-Restaurar necesita espacio libre en la partición: el tamaño de la copia más 16 KiB de reserva. Si no hay sitio, la API responde `507 database_full`.
+Restoring needs free space on the partition: the backup size plus a 16 KiB reserve. If there is no room, the API answers `507 database_full`.
 
 #### API
 
-| Método | Ruta | Descripción |
+| Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/records` | Lista los registros de la tabla fija. |
-| `POST` | `/api/records` | Crea un registro. |
-| `GET/PUT/DELETE` | `/api/records/{id}` | Consulta, actualiza y elimina un registro. |
-| `GET` | `/api/record-tables` | Lista las tablas propias. |
-| `POST` | `/api/record-tables` | Crea una tabla propia. |
-| `GET` | `/api/record-tables/{id}` | Devuelve la definición de una tabla propia. |
-| `PUT` | `/api/record-tables/{id}` | Edita la tabla (migración del esquema). |
-| `DELETE` | `/api/record-tables/{id}` | Elimina la tabla y sus filas. |
-| `GET` | `/api/record-tables/{id}/rows?limit=&offset=` | Lista las filas de una tabla (paginado). |
-| `POST` | `/api/record-tables/{id}/rows` | Inserta una fila. |
-| `GET` | `/api/record-tables/{id}/rows/{rowId}` | Devuelve una fila concreta. |
-| `PUT` | `/api/record-tables/{id}/rows/{rowId}` | Actualiza una fila. |
-| `DELETE` | `/api/record-tables/{id}/rows/{rowId}` | Elimina una fila. |
-| `GET` | `/api/database` | Estado de la base de datos: tamaño, espacio libre, registros y tablas. |
-| `GET` | `/api/database/backup` | Descarga la base de datos como fichero `.db`. |
-| `POST` | `/api/database/restore` | Restaura una copia (cuerpo binario). |
+| `GET` | `/api/records` | Lists the records of the fixed table. |
+| `POST` | `/api/records` | Creates a record. |
+| `GET/PUT/DELETE` | `/api/records/{id}` | Reads, updates and deletes a record. |
+| `GET` | `/api/record-tables` | Lists the custom tables. |
+| `POST` | `/api/record-tables` | Creates a custom table. |
+| `GET` | `/api/record-tables/{id}` | Returns the definition of a custom table. |
+| `PUT` | `/api/record-tables/{id}` | Edits the table (schema migration). |
+| `DELETE` | `/api/record-tables/{id}` | Deletes the table and its rows. |
+| `GET` | `/api/record-tables/{id}/rows?limit=&offset=` | Lists the rows of a table (paginated). |
+| `POST` | `/api/record-tables/{id}/rows` | Inserts a row. |
+| `GET` | `/api/record-tables/{id}/rows/{rowId}` | Returns a specific row. |
+| `PUT` | `/api/record-tables/{id}/rows/{rowId}` | Updates a row. |
+| `DELETE` | `/api/record-tables/{id}/rows/{rowId}` | Deletes a row. |
+| `GET` | `/api/database` | Database status: size, free space, records and tables. |
+| `GET` | `/api/database/backup` | Downloads the database as a `.db` file. |
+| `POST` | `/api/database/restore` | Restores a backup (binary body). |
 
-Errores: `400 invalid_record` / `400 invalid_table` / `400 invalid_row` / `400 invalid_backup`, `404 not_found`, `409 too_many_records` / `409 too_many_rows` / `409 too_many_tables`, `503 database_unavailable` y `507 database_full` (la partición de 512 KiB está llena).
+Errors: `400 invalid_record` / `400 invalid_table` / `400 invalid_row` / `400 invalid_backup`, `404 not_found`, `409 too_many_records` / `409 too_many_rows` / `409 too_many_tables`, `503 database_unavailable` and `507 database_full` (the 512 KiB partition is full).
 
-#### Otros detalles
+#### Other details
 
-- Una sola conexión con mutex: el servidor HTTP nunca entra en conflicto con el resto de servicios.
-- Tabla `records(id, name, category, quantity, notes, created_at, updated_at)` con `PRAGMA user_version`; si cambia la versión, la tabla se recrea (SQLite se compila sin `ALTER TABLE`).
-- Límites de la tabla fija: nombre de 64 caracteres, categoría de 32, notas de 256, cantidad entre 0 y 1.000.000, 500 registros en total y 100 por consulta.
-- Las consultas usan una conexión sin hebras (`SQLITE_THREADSAFE=0`) y una pila de 8 KB en la tarea principal: el analizador de SQLite necesita unos 3,5 KB de pila.
-- La biblioteca se compila recortada (`SQLITE_OMIT_*`): sin WAL, sin `VACUUM`, sin carga de extensiones, sin funciones de fecha locales y sin UTF-16.
-- **Tope de tamaño**: la base no puede pasar de 80 páginas de 4 KiB (320 KiB) gracias a `PRAGMA max_page_count`. Así siempre queda sitio en la partición de 512 KiB para el diario y las copias, y el error es un claro `507 database_full` en lugar de un volumen FAT incoherente.
-- **Recuperación**: si la partición se queda incoherente (por ejemplo, tras un apagón mientras SQLite escribía el diario) y la base no se puede abrir, el firmware **formatea la partición y reintenta**: el panel sigue funcionando con una base vacía en lugar de quedarse sin base de datos.
-- La partición `db` se formatea sola en el primer arranque (`format_if_mount_failed = true`). Para empezar de cero hay que borrarla antes de flashear:
+- A single connection with a mutex: the HTTP server never conflicts with the other services.
+- `records(id, name, category, quantity, notes, created_at, updated_at)` table with `PRAGMA user_version`; if the version changes, the table is recreated (SQLite is compiled without `ALTER TABLE`).
+- Limits of the fixed table: 64-character name, 32-character category, 256-character notes, quantity between 0 and 1,000,000, 500 records in total and 100 per query.
+- Queries use a single-threaded connection (`SQLITE_THREADSAFE=0`) and an 8 KB stack on the main task: the SQLite parser needs about 3.5 KB of stack.
+- The library is compiled trimmed down (`SQLITE_OMIT_*`): no WAL, no `VACUUM`, no extension loading, no local date functions and no UTF-16.
+- **Size limit**: the database cannot exceed 80 pages of 4 KiB (320 KiB) thanks to `PRAGMA max_page_count`. That always leaves room in the 512 KiB partition for the journal and the backups, and the error is a clear `507 database_full` instead of an inconsistent FAT volume.
+- **Recovery**: if the partition becomes inconsistent (for example, after a power cut while SQLite was writing the journal) and the database cannot be opened, the firmware **formats the partition and retries**: the panel keeps working with an empty database instead of being left without one.
+- The `db` partition formats itself on the first boot (`format_if_mount_failed = true`). To start from scratch, erase it before flashing:
   ```bash
-  esptool.py erase-region 0x210000 0x80000
+  esptool.py erase-region 0x290000 0x80000
   ```
 
-### Apariencia y avisos
+### Appearance and notifications
 
-- **Configuración → Apariencia** permite elegir entre tema claro y tema oscuro y entre cinco colores de acento (azul, verde, violeta, ámbar y rosa). La preferencia se guarda en `localStorage`, junto al tema, y se aplica al cargar la página.
-- Los avisos y las confirmaciones (borrar una tarea, un registro o un archivo, crear una carpeta) usan **SweetAlert2**. La biblioteca se sirve desde `/js/sweetalert2.all.min.js`, es decir, desde los propios assets del panel: el dispositivo no necesita acceso a Internet para mostrar los diálogos. Si la biblioteca no está disponible, la interfaz recurre a `window.confirm`, `window.prompt` y al aviso propio del panel.
+- **Settings → Appearance** lets you choose between the light and dark themes and among five accent colors (blue, green, violet, amber and pink). The preference is stored in `localStorage`, next to the theme, and applied when the page loads.
+- Notifications and confirmations (deleting a task, a record or a file, creating a folder) use **SweetAlert2**. The library is served from `/js/sweetalert2.all.min.js`, that is, from the panel's own assets: the device needs no Internet access to show the dialogs. If the library is not available, the interface falls back to `window.confirm`, `window.prompt` and the panel's own notification.
 
-## Hardware objetivo y validado
+## Target and validated hardware
 
-- NodeMCU-32S o ESP32 DevKit equivalente.
-- ESP32 clásico de dos núcleos.
-- 4 MB de flash.
-- 320 KB de RAM interna.
+- NodeMCU-32S or an equivalent ESP32 DevKit.
+- Classic dual-core ESP32.
+- 4 MB of flash.
+- 320 KB of internal RAM.
 
-La versión actual se validó en una NodeMCU-32S con ESP32-D0WD-V3 revisión 3.1, flash BOYA de 4 MB y adaptador CP2102 en `/dev/ttyUSB0`.
+The current version was validated on a NodeMCU-32S with an ESP32-D0WD-V3 revision 3.1, 4 MB BOYA flash and a CP2102 adapter at `/dev/ttyUSB0`.
 
-El proyecto no usa PSRAM, pero las métricas lo detectan si se añade en una variante compatible.
+The project does not use PSRAM, but the metrics detect it if it is added on a compatible variant.
 
-## Configuración
+## Configuration
 
-Copia la plantilla y edita los valores locales:
+Copy the template and edit the local values:
 
 ```bash
 cd esp32-web-admin
 cp .env.example .env
 ```
 
-Variables disponibles:
+Available variables:
 
 ```dotenv
-WIFI_SSID=mi-red
-WIFI_PASSWORD=mi-contrasena
+WIFI_SSID=my-network
+WIFI_PASSWORD=my-password
 HTTP_PORT=80
 MAX_UPLOAD_BYTES=524288
 ADMIN_TOKEN=
@@ -308,193 +307,131 @@ PINGGY_BASIC_PASSWORD=
 PINGGY_HOST_KEY_FINGERPRINT=
 ```
 
-- `WIFI_SSID`: nombre de la red; hasta 32 bytes UTF-8.
-- `WIFI_PASSWORD`: contraseña; hasta 64 bytes UTF-8. Puede estar vacía para redes abiertas.
-- `HTTP_PORT`: puerto del servidor, entre 1 y 65535.
-- `MAX_UPLOAD_BYTES`: límite por archivo, hasta 2 MiB.
-- `ADMIN_TOKEN`: si está vacío, la API no exige autenticación.
-- `SITE_NAME`: nombre del sitio; hasta 48 bytes UTF-8. Aparece en el título de la pestaña, en la marca de la barra lateral y en la cabecera del terminal.
-- `BLUETOOTH_ENABLED`: activa el periférico BLE. Con `false` el compilador elimina la ruta BLE del binario.
-- `BLUETOOTH_DEVICE_NAME`: nombre con el que se anuncia el ESP32 por BLE; hasta 29 bytes (el límite del campo deAdvertising).
-- `PINGGY_*`: configuración del [túnel remoto](#túnel-remoto-pinggy). Se compilan en el firmware y no se pueden cambiar en caliente.
+- `WIFI_SSID`: network name; up to 32 UTF-8 bytes.
+- `WIFI_PASSWORD`: password; up to 64 UTF-8 bytes. It can be empty for open networks.
+- `HTTP_PORT`: server port, between 1 and 65535.
+- `MAX_UPLOAD_BYTES`: per-file limit, up to 2 MiB.
+- `ADMIN_TOKEN`: if empty, the API does not require authentication.
+- `SITE_NAME`: site name; up to 48 UTF-8 bytes. It appears in the tab title, the sidebar brand and the terminal header.
+- `BLUETOOTH_ENABLED`: enables the BLE peripheral. With `false` the compiler removes the BLE path from the binary.
+- `BLUETOOTH_DEVICE_NAME`: name the ESP32 advertises over BLE; up to 29 bytes (the limit of the advertising field).
+- `PINGGY_*`: configuration of the [remote tunnel](#remote-tunnel-pinggy). They are compiled into the firmware and cannot be changed at runtime.
 
-Los límites de SSID y contraseña se validan al compilar. Un valor inválido detiene el build sin imprimir el contenido de `.env`.
+The SSID and password limits are validated at build time. An invalid value stops the build without printing the contents of `.env`.
 
-Las variables de entorno del proceso tienen prioridad sobre los valores de `.env`. El script `scripts/load_env.py` genera una cabecera privada en `.pio/build/`; no imprime los valores.
+Process environment variables take precedence over the values in `.env`. The `scripts/load_env.py` script generates a private header under `.pio/build/`; it does not print the values.
 
-> `.env` evita guardar secretos en el repositorio, pero los valores terminan compilados dentro del firmware y podrían extraerse del binario. Para producción conviene mover la configuración a NVS cifrado o a un mecanismo de aprovisionamiento seguro.
+> `.env` keeps secrets out of the repository, but the values end up compiled into the firmware and could be extracted from the binary. For production, move the configuration to encrypted NVS or to a secure provisioning mechanism.
 
-## Acceso desde fuera de la red local
+## Access from outside the local network
 
-El ESP32 no abre puertos: publica el panel en la LAN y el acceso desde
-Internet se resuelve con un túnel saliente. La opción recomendada es ejecutar
-`cloudflared` en cualquier equipo de la red local (Raspberry Pi, PC, NAS o
-contenedor):
+The ESP32 does not open ports: it publishes the panel on the LAN and Internet access is solved with an outbound tunnel. The recommended option is to run `cloudflared` on any machine in the local network (Raspberry Pi, PC, NAS or container):
 
 ```bash
 cloudflared tunnel --url http://ESP32_IP
 ```
 
-- No hay que abrir ningún puerto en el router: es quien sale a Internet.
-- El ESP32 no necesita cambios de firmware.
-- Antes de exponerlo hay que configurar `ADMIN_TOKEN` en `.env`, recompilar y
-  flashear: un Quick Tunnel es público y el token es lo único que protege el
-  panel.
+- No port has to be opened on the router: the tunnel is the one that reaches out to the Internet.
+- The ESP32 needs no firmware changes.
+- Before exposing it, set `ADMIN_TOKEN` in `.env`, rebuild and flash: a Quick Tunnel is public and the token is the only thing protecting the panel.
 
-Cloudflare Quick Tunnels son una herramienta de pruebas (URL aleatoria que
-cambia al reiniciar, sin SLA). Para producción conviene un Cloudflare Tunnel
-con cuenta y dominio, o alternativas como Tailscale Funnel, ngrok o WireGuard
-en un VPS. El análisis completo, la viabilidad de implementar el cliente del
-edge dentro del ESP32 y las referencias están en
-[`docs/MODULE_SYSTEM.md`](docs/MODULE_SYSTEM.md).
+Cloudflare Quick Tunnels are a testing tool (random URL that changes on restart, no SLA). For production, use a Cloudflare Tunnel with an account and domain, or alternatives such as Tailscale Funnel, ngrok or WireGuard on a VPS. The full analysis, the feasibility of implementing the edge client inside the ESP32 and the references are in [`docs/MODULE_SYSTEM.md`](docs/MODULE_SYSTEM.md).
 
-## Túnel remoto (Pinggy)
+## Remote tunnel (Pinggy)
 
-Si no hay ningún equipo disponible en la red local, el propio ESP32 puede
-publicar el panel en Internet. El firmware incluye un cliente SSH de uso
-acotado (`components/esp32_ssh/`) que mantiene una **sesión SSH inversa** con
-`pinggy.io`: el dispositivo sale a Internet, el servidor remoto abre un
-canal por cada conexión entrante y el ESP32 reenvía ese tráfico a su propio
-servidor HTTP.
+If no machine is available on the local network, the ESP32 itself can publish the panel on the Internet. The firmware includes a purpose-built SSH client (`components/esp32_ssh/`) that keeps a **reverse SSH session** with `pinggy.io`: the device reaches out to the Internet, the remote server opens a channel for each incoming connection and the ESP32 forwards that traffic to its own HTTP server.
 
-La URL pública se anuncia en la sesión SSH y se muestra en **Configuración →
-Túnel remoto**, junto con un botón para copiarla y otro para abrirla.
+The public URL is announced in the SSH session and shown in **Settings → Remote tunnel**, together with a button to copy it and another to open it.
 
-### Puesta en marcha
+### Setup
 
-Todo se configura en `.env` y se compila en el firmware. No hay ningún control
-en la interfaz que parezca cambiarlo en caliente: si no se habilitó al
-compilar, el túnel no se abre nunca.
+Everything is configured in `.env` and compiled into the firmware. There is no control in the interface that pretends to change it at runtime: if it was not enabled at build time, the tunnel never opens.
 
 ```dotenv
-ADMIN_TOKEN=un-token-largo-y-aleatorio
+ADMIN_TOKEN=a-long-random-token
 PINGGY_ENABLED=true
 PINGGY_HOST=free.pinggy.io
 PINGGY_PORT=443
 PINGGY_SSH_USER=http
 PINGGY_SSH_PASSWORD=
-PINGGY_BASIC_USER=usuario
-PINGGY_BASIC_PASSWORD=una-clave-larga
+PINGGY_BASIC_USER=user
+PINGGY_BASIC_PASSWORD=a-long-password
 PINGGY_HOST_KEY_FINGERPRINT=SHA256:nFd5rfJMGuZXvfeRzJ/BtT3TfksAxTWMajcrHRcI7AM
 ```
 
-Después, compilar y flashear como de costumbre.
+Then build and flash as usual.
 
-Reglas que aplica el build (`scripts/load_env.py`):
+Rules enforced by the build (`scripts/load_env.py`):
 
-- `PINGGY_ENABLED=true` **exige** `PINGGY_BASIC_USER` y
-  `PINGGY_BASIC_PASSWORD`: la URL pública se protege con autenticación básica
-  de HTTP.
-- `PINGGY_ENABLED=true` **exige** `PINGGY_HOST_KEY_FINGERPRINT`: el cliente
-  comprueba la clave del servidor y aborta la conexión si no coincide. Sin
-  huella, un intermediario podría suplantar el servidor.
-- `PINGGY_SSH_USER` no puede contener `:` y `PINGGY_BASIC_USER` /
-  `PINGGY_BASIC_PASSWORD` tampoco: esos caracteres son separadores del
-  protocolo.
-- `ADMIN_TOKEN` es **opcional**: si está vacío, el panel no pide token y la
-  URL pública queda protegida solo por la autenticación básica del túnel. El
-  build lo avisa por pantalla y el firmware lo avisa en el log serie.
+- `PINGGY_ENABLED=true` **requires** `PINGGY_BASIC_USER` and `PINGGY_BASIC_PASSWORD`: the public URL is protected with HTTP basic authentication.
+- `PINGGY_ENABLED=true` **requires** `PINGGY_HOST_KEY_FINGERPRINT`: the client checks the server key and aborts the connection if it does not match. Without the fingerprint, a man in the middle could impersonate the server.
+- `PINGGY_SSH_USER` cannot contain `:` and neither can `PINGGY_BASIC_USER` / `PINGGY_BASIC_PASSWORD`: those characters are protocol separators.
+- `ADMIN_TOKEN` is **optional**: if empty, the panel does not ask for a token and the public URL is protected only by the tunnel's basic authentication. The build warns on screen and the firmware warns in the serial log.
 
-La huella de `free.pinggy.io` verificada el 27 de octubre de 2026 es
-`SHA256:nFd5rfJMGuZXvfeRzJ/BtT3TfksAxTWMajcrHRcI7AM`. Si cambia, el túnel
-dejará de conectar y el log série explicará el motivo; hay que actualizar la
-variable y volver a compilar.
+The fingerprint of `free.pinggy.io`, verified on 27 October 2026, is `SHA256:nFd5rfJMGuZXvfeRzJ/BtT3TfksAxTWMajcrHRcI7AM`. If it changes, the tunnel will stop connecting and the serial log will explain why; update the variable and rebuild.
 
-### Seguridad
+### Security
 
-Sobre la URL pública hay autenticación básica del túnel y, si se configura
-`ADMIN_TOKEN`, el token del panel:
+The public URL has the tunnel's basic authentication and, if `ADMIN_TOKEN` is configured, the panel token:
 
-1. La autenticación básica que impone el túnel (`PINGGY_BASIC_USER` /
-   `PINGGY_BASIC_PASSWORD`): sin ellas, el servidor remoto responde `401`.
-2. El token de administración del panel (`ADMIN_TOKEN`): protege la API, que es
-   lo que contiene la información sensible. Si `ADMIN_TOKEN` está vacío, esta
-   segunda capa no existe y el panel queda además abierto en la red local.
+1. The basic authentication imposed by the tunnel (`PINGGY_BASIC_USER` / `PINGGY_BASIC_PASSWORD`): without it, the remote server answers `401`.
+2. The panel administration token (`ADMIN_TOKEN`): it protects the API, which is what holds the sensitive information. If `ADMIN_TOKEN` is empty, this second layer does not exist and the panel is also open on the local network.
 
-El token del panel viaja en su propia cabecera, `X-Admin-Token`, no en
-`Authorization`: el proxy de Pinggy usa `Authorization` para su autenticación
-básica y reenvía las cabeceras del visitante, así que el navegador no puede
-mandar las dos a la vez. El firmware acepta ambas (`X-Admin-Token` tiene
-prioridad) para que `Authorization: Bearer` siga siendo cómodo en la LAN.
+The panel token travels in its own header, `X-Admin-Token`, not in `Authorization`: the Pinggy proxy uses `Authorization` for its basic authentication and forwards the visitor's headers, so the browser cannot send both at once. The firmware accepts both (`X-Admin-Token` takes priority) so that `Authorization: Bearer` remains convenient on the LAN.
 
-El puerto reenviado se enlaza **solo en `localhost` del servidor de Pinggy**,
-igual que hace el cliente OpenSSH oficial con `-R0:localhost:8080`: el
-`tcpip-forward` pide la dirección `localhost` y no la cadena vacía (que el
-servidor interpretaría como `0.0.0.0`). Así el puerto asignado no es
-alcanzable desde Internet y solo se accede a él a través de la URL pública,
-con sus dos capas de autenticación.
+The forwarded port is bound **only on the Pinggy server's `localhost`**, just like the official OpenSSH client does with `-R0:localhost:8080`: the `tcpip-forward` requests the `localhost` address, not the empty string (which the server would interpret as `0.0.0.0`). That way the assigned port is not reachable from the Internet and is only accessed through the public URL, with its two authentication layers.
 
-Además, el túnel solo reenvía al servidor HTTP local; no da acceso a la
-consola serie, a la partición de la base de datos ni a NVS.
+In addition, the tunnel only forwards to the local HTTP server; it does not give access to the serial console, the database partition or NVS.
 
-### Cabeceras de seguridad
+### Security headers
 
-Todas las respuestas del servidor llevan `X-Content-Type-Options: nosniff`,
-`Cache-Control: no-store` y un conjunto de cabeceras de seguridad:
+All server responses carry `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and a set of security headers:
 
-| Cabecera | Valor |
+| Header | Value |
 |---|---|
-| `Content-Security-Policy` | `default-src 'self'` con `script-src 'self'`, `frame-ancestors 'self'` y sin `object-src` ni `base-uri`. Los paquetes instalados por el usuario pueden llevar scripts en línea, así que su política es la misma pero con `'unsafe-inline'` en `script-src`. |
-| `X-Frame-Options` | `SAMEORIGIN` en los recursos del panel. No se envía en los paquetes instalados: se montan en un marco con sandbox (origen opaco) y la cabecera heredada puede impedir que se carguen; la protección la da `frame-ancestors` de la CSP. |
+| `Content-Security-Policy` | `default-src 'self'` with `script-src 'self'`, `frame-ancestors 'self'` and without `object-src` or `base-uri`. Packages installed by the user may carry inline scripts, so their policy is the same but with `'unsafe-inline'` in `script-src`. |
+| `X-Frame-Options` | `SAMEORIGIN` on the panel assets. It is not sent for installed packages: they are mounted in a sandboxed frame (opaque origin) and the inherited header could prevent them from loading; the protection comes from the CSP's `frame-ancestors`. |
 | `Referrer-Policy` | `no-referrer` |
 | `Permissions-Policy` | `bluetooth=(self), geolocation=(), microphone=()` |
 
-Limitaciones:
+Limitations:
 
-- El túnel gratuito de Pinggy caduca a los **60 minutos**. Al caer, el
-  firmware reconecta solo, pero la **URL cambia**: hay que volver a leerla
-  en la interfaz.
-- El tráfico va cifrado por SSH, pero termina en el servidor de Pinggy: es un
-  servicio de terceros, no un sustituto de una VPN propia.
-- Si se pierde la conexión Wi-Fi, el túnel se cierra y se reintenta al
-  recuperar la red.
+- Pinggy's free tunnel expires after **60 minutes**. When it drops, the firmware reconnects on its own, but the **URL changes**: it has to be read again in the interface.
+- Traffic is encrypted with SSH, but it terminates at the Pinggy server: it is a third-party service, not a replacement for your own VPN.
+- If the Wi-Fi link is lost, the tunnel closes and is retried once the network is back.
 
-### Estado y diagnóstico
+### Status and diagnostics
 
-`GET /api/tunnel` informa del estado del túnel (ver [API](#api)). La
-interfaz lo muestra en Configuración y el log serie detalla cada fase:
-conexión TCP, intercambio de claves, autenticación, apertura del canal y
-reenvío.
+`GET /api/tunnel` reports the tunnel state (see [API](#api)). The interface shows it in Settings and the serial log details each phase: TCP connection, key exchange, authentication, channel opening and forwarding.
 
-El cliente usa PSA Crypto de mbedtls con el perfil SSH
-`ecdh-sha2-nistp256` + `rsa-sha2-256` + `aes128-ctr` + `hmac-sha2-256` y
-compresión `none`. El coste en flash es de unos **20 KB** (la pila criptográfica
-ya estaba en el firmware por el TLS del programador de tareas).
+The client uses mbedtls PSA Crypto with the SSH profile `ecdh-sha2-nistp256` + `rsa-sha2-256` + `aes128-ctr` + `hmac-sha2-256` and `none` compression. The flash cost is about **20 KB** (the crypto stack was already in the firmware because of the scheduler's TLS).
 
-El túnel se verificó **en hardware** el 27 de octubre de 2026: intercambio de
-claves con `free.pinggy.io` (huella verificada), autenticación por contraseña,
-apertura del reenvío (`Pinggy assigned remote TCP port N`) y acceso a la URL
-pública con `401` sin credenciales, `200` con la autenticación básica del túnel
-y `401` de la API sin el token del panel.
+The tunnel was verified **on hardware** on 27 October 2026: key exchange with `free.pinggy.io` (fingerprint verified), password authentication, forwarding setup (`Pinggy assigned remote TCP port N`) and access to the public URL with `401` without credentials, `200` with the tunnel's basic authentication and `401` from the API without the panel token.
 
-> `psa_verify_hash` está roto en este ESP32 con ESP-IDF 6.1 (mbedtls 4.1.0):
-> devuelve `-149` (`PSA_ERROR_INVALID_SIGNATURE`) incluso con vectores
-> válidos. La verificación de la firma RSA del servidor se hace en
-> `components/esp32_ssh/ssh_rsa.cpp`, con aritmética propia sobre limbs de
-> 32 bits, y se validó contra 24 vectores generados con Python.
+> `psa_verify_hash` is broken on this ESP32 with ESP-IDF 6.1 (mbedtls 4.1.0): it returns `-149` (`PSA_ERROR_INVALID_SIGNATURE`) even with valid vectors. The server's RSA signature is verified in `components/esp32_ssh/ssh_rsa.cpp`, with custom arithmetic over 32-bit limbs, validated against 24 vectors generated with Python.
 
-## Compilar
+## Build
 
-PlatformIO Core 6.2 y la plataforma `platformio/espressif32 @ 8.0.0` son las versiones fijadas por este proyecto:
+PlatformIO Core 6.2 and the `platformio/espressif32 @ 8.0.0` platform are the versions pinned by this project:
 
 ```bash
 /home/ramiro/.platformio/penv/bin/pio run
 ```
 
-El build utiliza ESP-IDF 6.1.0 y genera:
+The build uses ESP-IDF 6.1.0 and produces:
 
-- `firmware.bin` dentro de `.pio/build/nodemcu-32s/`.
-- El mapa de particiones indicado en `partitions.csv`.
+- `firmware.bin` inside `.pio/build/nodemcu-32s/`.
+- The partition map indicated in `partitions.csv`.
 
-La última build validada en hardware usa **56.976 bytes de RAM estática (17,4 %)** y **2.125.063 bytes de flash (81,1 % de la partición de 2,5 MiB)** para la aplicación con Bluetooth habilitado; sin BLE son **52.680 B de RAM (16,1 %)** y **1.966.687 B de flash (75,0 %)**. El detalle de las optimizaciones está en [Consumo de recursos](#consumo-de-recursos).
+The last build validated on hardware uses **56,976 bytes of static RAM (17.4%)** and **2,125,063 bytes of flash (81.1% of the 2.5 MiB partition)** for the application with Bluetooth enabled; without BLE they are **52,680 B of RAM (16.1%)** and **1,966,687 B of flash (75.0%)**. The details of the optimizations are in [Resource usage](#resource-usage).
 
-El paquete de certificados TLS usa el conjunto completo de autoridades (`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y`, 145 raíces) porque la cadena de `api.trycloudflare.com` no valida con el conjunto reducido de 40 autoridades. El bundle del IDF tampoco incluye el ancla *GlobalSign Root CA* que cierra esa cadena, así que se añade con `CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y` y `CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="certs/globalsign_root_ca.pem"` (copia oficial de `secure.globalsign.com`, SHA-256 `EB:D4:10:40:E4:BB:3E:C7:42:C9:E3:81:D3:1E:F2:A4:1A:48:B6:68:5C:96:E7:CE:F3:C1:DF:6C:D4:33:1C:99`). El bundle resultante tiene 148 anclas; el coste en flash es de 384 bytes y el anclaje se hace por nombre de emisor, así que **no** ocupa RAM adicional.
+The TLS certificate bundle uses the full set of authorities (`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y`, 145 roots) because the `api.trycloudflare.com` chain does not validate with the reduced set of 40 authorities. The IDF bundle does not include the *GlobalSign Root CA* anchor that closes that chain either, so it is added with `CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y` and `CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="certs/globalsign_root_ca.pem"` (official copy from `secure.globalsign.com`, SHA-256 `EB:D4:10:40:E4:BB:3E:C7:42:C9:E3:81:D3:1E:F2:A4:1A:48:B6:68:5C:96:E7:CE:F3:C1:DF:6C:D4:33:1C:99`). The resulting bundle has 148 anchors; the flash cost is 384 bytes and anchoring is done by issuer name, so it takes **no** additional RAM.
 
-Hay que regenerar el bundle tras tocar el PEM (`rm -rf .pio/build/nodemcu-32s`) porque se compila dentro de la aplicación.
+The bundle has to be regenerated after touching the PEM (`rm -rf .pio/build/nodemcu-32s`) because it is compiled into the application.
 
-## Diagnóstico: `ESP_ERR_HTTP_CONNECT`
+## Troubleshooting: `ESP_ERR_HTTP_CONNECT`
 
-Síntoma: toda petición HTTPS del programador termina con `ESP_ERR_HTTP_CONNECT` y `last_status_code: 0`. En el monitor serie aparece:
+Symptom: every HTTPS request from the scheduler ends with `ESP_ERR_HTTP_CONNECT` and `last_status_code: 0`. The serial monitor shows:
 
 ```text
 esp-x509-crt-bundle: No matching trusted root certificate found
@@ -502,242 +439,221 @@ mbedtls_ssl_handshake returned -0x3000
 HTTP_CLIENT: Connection failed, sock < 0
 ```
 
-Causa: `esp_crt_bundle_attach` busca en el bundle la autoridad cuyo **subject** coincide con el *issuer* del certificado recibido. La cadena de `api.trycloudflare.com` es:
+Cause: `esp_crt_bundle_attach` looks in the bundle for the authority whose **subject** matches the *issuer* of the received certificate. The chain of `api.trycloudflare.com` is:
 
 ```text
 CN=trycloudflare.com
   └─ C=US, O=Google Trust Services, CN=WE1
        └─ C=US, O=Google Trust Services LLC, CN=GTS Root R4
-            └─ C=BE, O=GlobalSign nv-sa, OU=Root CA, CN=GlobalSign Root CA   ← ancla que faltaba
+            └─ C=BE, O=GlobalSign nv-sa, OU=Root CA, CN=GlobalSign Root CA   ← missing anchor
 ```
 
-`GTS Root R4` llega *cruzado* por GlobalSign, y la raíz clásica `GlobalSign Root CA` se retiró del almacén NSS: no está en `cacrt_all.pem` (145 raíces), ni en el conjunto reducido de 40, ni en los bundles actuales de curl o certifi. Sin ella, el handshake se corta con `-0x3000` (`MBEDTLS_ERR_X509_CERT_VERIFY_FAILED`).
+`GTS Root R4` arrives *cross-signed* by GlobalSign, and the classic `GlobalSign Root CA` root was retired from the NSS store: it is not in `cacrt_all.pem` (145 roots), nor in the reduced set of 40, nor in the current curl or certifi bundles. Without it, the handshake fails with `-0x3000` (`MBEDTLS_ERR_X509_CERT_VERIFY_FAILED`).
 
-Solución aplicada: añadir esa raíz al bundle (`certs/globalsign_root_ca.pem`, ver arriba). Tras el cambio, el monitor serie muestra `esp-x509-crt-bundle: Certificate validated` y la petición responde el código HTTP real (405 en `POST`-only, 200 en `www.cloudflare.com`).
+Applied fix: add that root to the bundle (`certs/globalsign_root_ca.pem`, see above). After the change, the serial monitor shows `esp-x509-crt-bundle: Certificate validated` and the request returns the real HTTP status code (405 on a `POST`-only endpoint, 200 on `www.cloudflare.com`).
 
-Otros casos que producen el mismo error y **no** son de certificados:
+Other cases that produce the same error and are **not** certificate problems:
 
-- `getaddrinfo()` con `EAI_FAIL` (202): el nombre no existe en DNS. Es el caso de `h2.cftunnel.com` y `quic.cftunnel.com`, que son nombres de *SNI/ALPN* y no se resuelven; las direcciones reales del edge son `region1.v2.argotunnel.com` y `region2.v2.argotunnel.com` (puerto 7844).
-- `select() timeout` en `esp-tls` (issue espressif/esp-idf#12328): ocurre si se reducen los buffers de lwIP o de Wi-Fi, porque la cadena de Cloudflare (~3,5 KB) llega en una sola ráfaga.
+- `getaddrinfo()` with `EAI_FAIL` (202): the name does not exist in DNS. This is the case of `h2.cftunnel.com` and `quic.cftunnel.com`, which are *SNI/ALPN* names and do not resolve; the real edge addresses are `region1.v2.argotunnel.com` and `region2.v2.argotunnel.com` (port 7844).
+- `select() timeout` in `esp-tls` (issue espressif/esp-idf#12328): it happens if the lwIP or Wi-Fi buffers are reduced, because the Cloudflare chain (~3.5 KB) arrives in a single burst.
 
-### Validación estática de los recursos web
+### Static validation of the web assets
 
 ```bash
 python3 scripts/check_assets.py
 ```
 
-El script valida el HTML, las referencias de identificadores entre el HTML y el JavaScript, los anclajes internos, el balance de la sintaxis CSS y las clases usadas por el script. No necesita navegador. Para comprobar la sintaxis del JavaScript se puede usar Bun:
+The script validates the HTML, the identifier references between the HTML and the JavaScript, the internal anchors, the CSS syntax balance and the classes used by the script. It needs no browser. Bun can be used to check the JavaScript syntax:
 
 ```bash
 bun build src/assets/js/app.js --target browser --outdir /tmp/opencode/js-check
 ```
 
-### Minificación y publicación de los recursos
+### Minification and publishing of the assets
 
-Los recursos que se publican en LittleFS (y los que se incrustan en el firmware) se **minifican** para ocupar menos espacio: el HTML y el CSS con `scripts/minify_assets.py` y el JavaScript con `bun build --minify`.
+The assets published to LittleFS (and the ones embedded in the firmware) are **minified** to save space: HTML and CSS with `scripts/minify_assets.py` and JavaScript with `bun build --minify`.
 
 ```bash
-# Minifica los recursos y muestra el tamaño de cada uno
+# Minify the assets and show the size of each one
 python3 scripts/minify_assets.py --out /tmp/opencode/minified
 
-# Publica los recursos minificados en el dispositivo
+# Publish the minified assets to the device
 python3 scripts/publish_assets.py --host 192.168.0.189
 ```
 
-`publish_assets.py` lee `ADMIN_TOKEN` del archivo `.env` (sin mostrarlo) y sube `index.html`, `css/app.css`, `js/app.js` y `js/sweetalert2.all.min.js` con `PUT /api/files/...`. Con los recursos actuales el ahorro es de cerca del 22 % del total (316 KB → 247 KB).
+`publish_assets.py` reads `ADMIN_TOKEN` from the `.env` file (without showing it) and uploads `index.html`, `css/app.css`, `js/app.js` and `js/sweetalert2.all.min.js` with `PUT /api/files/...`. With the current assets the saving is close to 22% of the total (316 KB → 247 KB).
 
-El mismo minificador se usa en `scripts/load_env.py`, de modo que la copia incrustada en la imagen de fábrica también va minificada.
+The same minifier is used in `scripts/load_env.py`, so the copy embedded in the factory image is minified too.
 
-### Pruebas funcionales del panel (sin navegador)
+### Functional tests of the panel (without a browser)
 
-El panel se puede ejercitar de forma automática contra un DOM simulado y una API falsa. La prueba comprueba el listado de carpetas, la navegación por la fila completa, las migas de pan, la subida dentro de la carpeta actual, el borrado y la creación de carpetas, el módulo de Terminal, el de Registros (incluidas las tablas propias y su paginación), los avisos de SweetAlert2, el color de acento y los tres idiomas:
+The panel can be exercised automatically against a simulated DOM and a fake API. The test covers the folder listing, navigation by clicking the whole row, the breadcrumbs, uploading into the current folder, deleting and creating folders, the Terminal module, the Records module (including custom tables and their pagination), the SweetAlert2 notifications, the accent color and the three languages:
 
 ```bash
 bun install
 bun run check
 ```
 
-`bun run check` encadena la validación estática, la comprobación de sintaxis, las pruebas funcionales sobre los recursos originales y las mismas pruebas sobre los recursos **minificados**, para que una minificación que rompa el panel se detecte antes de publicar.
+`bun run check` chains the static validation, the syntax check, the functional tests against the original assets and the same tests against the **minified** assets, so that a minification that breaks the panel is caught before publishing.
 
-La dependencia `happy-dom` es solo de desarrollo y no forma parte del firmware.
+The `happy-dom` dependency is development-only and is not part of the firmware.
 
-## Subir y monitorizar
+## Flash and monitor
 
-Con el ESP32 conectado por USB, indica el puerto serie si PlatformIO no lo detecta:
+With the ESP32 connected over USB, specify the serial port if PlatformIO does not detect it:
 
 ```bash
 /home/ramiro/.platformio/penv/bin/pio run --target upload --upload-port /dev/ttyUSB0
 /home/ramiro/.platformio/penv/bin/pio device monitor --port /dev/ttyUSB0 --baud 115200
 ```
 
-En la placa validada el puerto es `/dev/ttyUSB0` y el monitor usa 115200 baudios, 8-N-1.
+On the validated board the port is `/dev/ttyUSB0` and the monitor uses 115200 baud, 8-N-1.
 
-El objetivo `upload` de PlatformIO no incluye `phy_init_data.bin` por defecto. `sdkconfig.defaults` conserva la partición `phy_init` y activa `CONFIG_ESP_PHY_DEFAULT_INIT_IF_INVALID`, de modo que ESP-IDF regenera los datos PHY iniciales si la partición está vacía o dañada. No se debe eliminar esa partición del mapa de flash.
+PlatformIO's `upload` target does not include `phy_init_data.bin` by default. `sdkconfig.defaults` keeps the `phy_init` partition and enables `CONFIG_ESP_PHY_DEFAULT_INIT_IF_INVALID`, so ESP-IDF regenerates the initial PHY data if the partition is empty or damaged. That partition must not be removed from the flash map.
 
-## Diagnóstico de Wi-Fi
+## Wi-Fi diagnostics
 
-Al iniciar, el servicio realiza un escaneo general que incluye redes ocultas. Si no encuentra el SSID configurado, ejecuta además un escaneo dirigido. El monitor informa la cantidad de AP detectados, si el SSID configurado está visible, canal, autenticación y RSSI, sin publicar el nombre de las redes vecinas.
+On startup, the service performs a general scan that includes hidden networks. If it does not find the configured SSID, it also runs a targeted scan. The monitor reports how many APs were detected, whether the configured SSID is visible, channel, authentication and RSSI, without publishing the names of neighboring networks.
 
-En la placa validada se confirmó la política `AR` con canales 1–13, la visibilidad del SSID, la conexión WPA2 y la obtención de una dirección DHCP.
+On the validated board the `AR` policy was confirmed with channels 1–13, SSID visibility, WPA2 connection and DHCP address assignment.
 
-Para una investigación local temporal puede compilarse con `PLATFORMIO_BUILD_FLAGS='-D WIFI_DEBUG_LOG_SCAN_SSIDS'`. Esta opción imprime también los nombres de todas las redes detectadas y no forma parte de la build normal.
+For temporary local investigation, it can be built with `PLATFORMIO_BUILD_FLAGS='-D WIFI_DEBUG_LOG_SCAN_SSIDS'`. That option also prints the names of all detected networks and is not part of the normal build.
 
-## Validación funcional en hardware
+## Functional validation on hardware
 
-Se comprobó en la placa real:
+The following was verified on the real board:
 
-- Arranque estable sin panic ni bootloop, con flash BOYA y recuperación PHY automática.
-- Conexión Wi-Fi y acceso al servidor HTTP.
-- Respuestas correctas de `/api/health`, `/api/system`, `/api/files`, `/api/modules`, `/api/schedules`, `/` y los recursos estáticos.
-- Subida, reemplazo, descarga y borrado de archivos mediante la API.
-- Descarga de un archivo del gestor (`GET /api/files/download`): adjunto con el nombre correcto, `404` si no existe, `400 not_a_file` si es una carpeta y `400 invalid_path` con rutas inválidas.
-- Creación de carpetas anidadas, listado de su contenido y borrado recursivo.
-- Publicación de archivos dentro de una carpeta y served de la ruta equivalente (`/carpeta/archivo.txt`).
-- `409 protected_file` al intentar borrar `index.html`, `css/app.css`, `js/app.js` o las carpetas `css` y `js`.
-- `409 protected_file` al listar, subir o crear dentro de `private/` (los datos privados de las secciones del panel).
-- `400 invalid_path` al rechazar rutas con `..` o segments inválidos.
-- Persistencia del contenido y del listado en LittleFS después de reiniciar el ESP32.
-- Persistencia en NVS del estado de los módulos y de las tareas programadas después de reiniciar.
-- Sincronización SNTP con `pool.ntp.org` y cálculo de la próxima ejecución de una tarea cron.
-- Ejecución manual encolada (`202 Accepted`) y posterior registro del código de respuesta.
-- Activación y desactivación de módulos desde la API, con `403 module_disabled` en las APIs del módulo desactivado.
-- Módulo Registros: alta, listado, edición, borrado y persistencia de los registros en SQLite tras reiniciar.
-- Tablas propias: creación, edición (migración del esquema conservando las filas), borrado y listado paginado de filas.
-- Validaciones del CRUD de tablas propias: tipo de campo inválido, tabla sin campos, nombre duplicado, más de 8 campos, campo obligatorio vacío, tipo numérico o fecha inválidos y límite de 500 filas por tabla (`409 too_many_rows`).
-- Persistencia de las tablas propias tras reiniciar (definición, versión y filas).
-- Copias de seguridad: descarga de la base de datos (cabecera SQLite y esquema correctos), restauración de una copia (vuelven el registro borrado, la tabla propia y su fila, y desaparecen los cambios posteriores), escritura posterior sobre la base restaurada, rechazo de una copia inválida con `400 invalid_backup` sin tocar la base y estado (`GET /api/database`) con tamaño y espacio libre.
-- Estabilidad del sistema de archivos: 50 ciclos completos de crear tabla, insertar, actualizar, leer y borrar filas (unas 300 escrituras) sin errores ni corrupción.
-- Publicación de los recursos minificados y comprobación de que el panel los sirve desde LittleFS.
+- Stable boot without panic or bootloop, with BOYA flash and automatic PHY recovery.
+- Wi-Fi connection and access to the HTTP server.
+- Correct responses from `/api/health`, `/api/system`, `/api/files`, `/api/modules`, `/api/schedules`, `/` and the static assets.
+- Upload, replacement, download and deletion of files through the API.
+- Download of a file from the manager (`GET /api/files/download`): attachment with the right name, `404` if it does not exist, `400 not_a_file` if it is a folder and `400 invalid_path` with invalid paths.
+- Creation of nested folders, listing of their contents and recursive deletion.
+- Publishing files inside a folder and serving the equivalent path (`/folder/file.txt`).
+- `409 protected_file` when trying to delete `index.html`, `css/app.css`, `js/app.js` or the `css` and `js` folders.
+- `409 protected_file` when listing, uploading or creating inside `private/` (the private data of the panel sections).
+- `400 invalid_path` when rejecting paths with `..` or invalid segments.
+- Persistence of content and listings in LittleFS after rebooting the ESP32.
+- Persistence in NVS of the module state and the scheduled tasks after rebooting.
+- SNTP synchronization with `pool.ntp.org` and computation of the next run of a cron task.
+- Queued manual run (`202 Accepted`) and later logging of the response code.
+- Enabling and disabling of modules through the API, with `403 module_disabled` on the APIs of the disabled module.
+- Records module: creation, listing, editing, deletion and persistence of the records in SQLite after rebooting.
+- Custom tables: creation, editing (schema migration keeping the rows), deletion and paginated listing of rows.
+- Validations of the custom-table CRUD: invalid field type, table without fields, duplicated name, more than 8 fields, empty required field, invalid numeric or date values and the 500-row limit per table (`409 too_many_rows`).
+- Persistence of the custom tables after rebooting (definition, version and rows).
+- Backups: database download (correct SQLite header and schema), restore of a copy (the deleted record, the custom table and its row come back, and later changes disappear), subsequent writes on the restored database, rejection of an invalid copy with `400 invalid_backup` without touching the database and status (`GET /api/database`) with size and free space.
+- Filesystem stability: 50 full cycles of creating a table, inserting, updating, reading and deleting rows (about 300 writes) without errors or corruption.
+- Publishing of the minified assets and confirmation that the panel serves them from LittleFS.
 
-> El [túnel remoto](#túnel-remoto-pinggy) **todavía no se ha validado en el
-> ESP32**: el cliente SSH se comprobó contra `pinggy.io` desde un equipo con
-> Python, pero el intercambio de claves, la verificación de la huella y el
-> cambio de claves dentro del ESP32 aún no se han ejecutado en la placa. Es
-> el punto pendiente más importante del proyecto.
+> The [remote tunnel](#remote-tunnel-pinggy) was validated on the ESP32 hardware on 27 October 2026: key exchange against `free.pinggy.io` with fingerprint verification, password authentication, forwarding setup and access to the public URL with double authentication (see [Status and diagnostics](#status-and-diagnostics)).
 
-## Programador de tareas
+## Scheduler
 
-- Expresiones cron de cinco campos: `minuto hora día-del-mes mes día-de-la-semana`.
-- Valores admitidos: listas (`1,15`), rangos (`8-18`), pasos (`*/15`), alias de mes (`JAN`…`DEC`) y de día (`SUN`…`SAT`). El domingo también se acepta como `7`.
-- Hasta 8 tareas; el límite se informa con `409 too_many_tasks`.
-- Métodos `GET`, `POST`, `PUT`, `PATCH` y `DELETE`; cuerpo de hasta 512 bytes y hasta 4 cabeceras HTTP.
-- La hora base se sincroniza por SNTP; el desfase respecto de UTC se configura en Configuración y se guarda en NVS. El panel lo muestra **en horas** (entre -12 y 14, con fracciones de 0,25 h) y el firmware lo guarda en minutos (`-3` → `-180`).
-- Las tareas y sus resultados se guardan en NVS, en el espacio de nombres `scheduler`.
-- Si el módulo «Tareas programadas» está desactivado, el programador no ejecuta las tareas automáticas y la API responde `403`.
+- Five-field cron expressions: `minute hour day-of-month month day-of-week`.
+- Supported values: lists (`1,15`), ranges (`8-18`), steps (`*/15`), month aliases (`JAN`…`DEC`) and day aliases (`SUN`…`SAT`). Sunday is also accepted as `7`.
+- Up to 8 tasks; the limit is reported with `409 too_many_tasks`.
+- `GET`, `POST`, `PUT`, `PATCH` and `DELETE` methods; body up to 512 bytes and up to 4 HTTP headers.
+- The base time is synchronized over SNTP; the offset from UTC is configured in Settings and stored in NVS. The panel shows it **in hours** (between -12 and 14, with 0.25 h fractions) and the firmware stores it in minutes (`-3` → `-180`).
+- Tasks and their results are stored in NVS, in the `scheduler` namespace.
+- If the "Scheduled tasks" module is disabled, the scheduler does not run automatic tasks and the API answers `403`.
 
-## Módulos activables y desactivables
+## Toggleable modules
 
-Configuración incluye un panel **Módulos** con un interruptor por módulo:
+Settings includes a **Modules** panel with one switch per module:
 
-- `metrics` (Resumen), `files` (Archivos), `cron` (Tareas programadas), `terminal` (Terminal) y `records` (Registros) se pueden activar o desactivar.
-- `settings` (Configuración) es obligatorio y no se puede desactivar.
-- El estado se guarda en NVS, en el espacio de nombres `modules`, y sobrevive a los reinicios.
-- Un módulo desactivado se oculta del menú lateral y su API responde `403 module_disabled`.
+- `metrics` (Overview), `files` (Files), `cron` (Scheduled tasks), `terminal` (Terminal) and `records` (Records) can be enabled or disabled.
+- `settings` (Settings) is mandatory and cannot be disabled.
+- The state is stored in NVS, in the `modules` namespace, and survives reboots.
+- A disabled module is hidden from the sidebar and its API answers `403 module_disabled`.
 
-El mismo panel permite **instalar, actualizar y quitar paquetes frontend** en caliente (ver [Módulos instalables](#módulos-instalables)). Los paquetes instalados se gestionan desde el catálogo; las secciones del firmware (`cameras`, `bluetooth`) no se pueden desinstalar.
+The same panel allows **installing, updating and removing frontend packages** at runtime (see [Installable modules](#installable-modules)). Installed packages are managed from the catalog; the firmware sections (`cameras`, `bluetooth`) cannot be uninstalled.
 
-La hoja de ruta para extender el sistema (runtimes de JavaScript o WASM, seguridad y fases) está en [`docs/MODULE_SYSTEM.md`](docs/MODULE_SYSTEM.md).
+The roadmap for extending the system (JavaScript or WASM runtimes, security and phases) is in [`docs/MODULE_SYSTEM.md`](docs/MODULE_SYSTEM.md).
 
-## Particiones
+## Partitions
 
-| Partición | Offset | Tamaño | Uso |
+| Partition | Offset | Size | Use |
 |---|---:|---:|---|
 | `nvs` | `0x9000` | 20 KiB | NVS |
-| `phy_init` | `0xE000` | 4 KiB | calibración RF |
-| `factory` | `0x10000` | 2,5 MiB | aplicación |
-| `db` | `0x290000` | 512 KiB | base de datos SQLite (FAT con wear-levelling) |
-| `littlefs` | `0x310000` | 896 KiB | archivos web |
-| `coredump` | `0x3F0000` | 64 KiB | volcado de núcleo |
+| `phy_init` | `0xE000` | 4 KiB | RF calibration |
+| `factory` | `0x10000` | 2.5 MiB | application |
+| `db` | `0x290000` | 512 KiB | SQLite database (FAT with wear-levelling) |
+| `littlefs` | `0x310000` | 896 KiB | web files |
+| `coredump` | `0x3F0000` | 64 KiB | core dump |
 
-El mapa está reequilibrado dos veces: la aplicación pasó de 1,5 MiB a 2 MiB y luego a **2,5 MiB** (para dejar margen al servicio de cámaras y a los próximos módulos), se reservaron 512 KiB para la base de datos y LittleFS bajó de 2,375 MiB a 1,375 MiB y después a **896 KiB**, que sigue siendo suficiente para los archivos del panel (unos 343 KiB publicados).
+The map has been rebalanced twice: the application went from 1.5 MiB to 2 MiB and then to **2.5 MiB** (to leave margin for the camera service and upcoming modules), 512 KiB were reserved for the database and LittleFS went down from 2.375 MiB to 1.375 MiB and then to **896 KiB**, which is still enough for the panel assets (about 343 KiB published).
 
-**El mapa actual cambia la posición de `db` y de `littlefs`**: la base de datos pasa de `0x210000` a `0x290000` y LittleFS de `0x290000` a `0x310000`. Al migrar hay que flashear la tabla de particiones y borrar las dos regiones afectadas: la base de datos antigua (los registros se pierden, así que conviene bajar una copia antes) y el contenido viejo de LittleFS, que ahora ocupa la partición `db`:
+**The current map moves `db` and `littlefs`**: the database goes from `0x210000` to `0x290000` and LittleFS from `0x290000` to `0x310000`. When migrating, flash the partition table and erase both affected regions: the old database (the records are lost, so download a backup first) and the old LittleFS contents, which now occupy the `db` partition:
 
 ```bash
-# La base de datos antigua (0x210000/0x80000) queda dentro de "factory".
+# The old database (0x210000/0x80000) now falls inside "factory".
 esptool.py erase-region 0x210000 0x80000
-# LittleFS en su nueva posición: se borra y se vuelve a publicar.
+# LittleFS in its new position: it is erased and the assets are published again.
 esptool.py erase-region 0x310000 0xE0000
 ```
 
-La partición `db` se formatea sola en el primer arranque si encuentra datos que no son un volumen FAT válido (los restos de LittleFS que quedan en `0x290000`). Para empezar de cero también se puede borrar a mano:
+The `db` partition formats itself on the first boot if it finds data that is not a valid FAT volume (the LittleFS leftovers at `0x290000`). To start from scratch it can also be erased by hand:
 
 ```bash
 esptool.py erase-region 0x290000 0x80000
 ```
 
-No se reservan particiones OTA. Incorporarlas más adelante requiere modificar el mapa y volver a flashear la partición de tabla.
+No OTA partitions are reserved. Adding them later requires changing the map and flashing the partition table again.
 
-## Consumo de recursos
+## Resource usage
 
-Cifras medidas en la NodeMCU-32S validada (ESP32-D0WD-V3 rev 3.1, 4 MB de flash) con la versión actual:
+Figures measured on the validated NodeMCU-32S (ESP32-D0WD-V3 rev 3.1, 4 MB of flash) with the current version:
 
-| Recurso | Valor | Margen |
+| Resource | Value | Margin |
 |---|---:|---:|
-| Flash de la aplicación (sin BLE ni túnel) | 1.968.835 B (75,1 % de 2,5 MiB) | 652.605 B |
-| Flash con el túnel y Bluetooth activados | 2.146.447 B (81,9 %) | 474.993 B |
-| Flash con Bluetooth (BLE) habilitado | 2.127.247 B (81,1 %) | 494.193 B |
-| RAM estática (sin BLE ni túnel) | 52.688 B (16,1 % de 320 KB) | 274.992 B |
-| RAM estática (con BLE) | 56.984 B (17,4 %) | 270.696 B |
-| Heap libre en ejecución | ~211.000 B | — |
-| Heap mínimo histórico | ~104.000 B | — |
-| Partición `db` | 512 KiB | formato FAT de 124 sectores de 4 KiB |
-| LittleFS | 896 KiB; ~440 KiB usados (351 KiB de recursos publicados) | ~456 KiB libres |
+| Application flash (no BLE, no tunnel) | 1,968,835 B (75.1% of 2.5 MiB) | 652,605 B |
+| Flash with the tunnel and Bluetooth enabled | 2,146,447 B (81.9%) | 474,993 B |
+| Flash with Bluetooth (BLE) enabled | 2,127,247 B (81.1%) | 494,193 B |
+| Static RAM (no BLE, no tunnel) | 52,688 B (16.1% of 320 KB) | 274,992 B |
+| Static RAM (with BLE) | 56,984 B (17.4%) | 270,696 B |
+| Free heap at runtime | ~211,000 B | — |
+| All-time minimum heap | ~104,000 B | — |
+| `db` partition | 512 KiB | FAT format of 124 sectors of 4 KiB |
+| LittleFS | 896 KiB; ~440 KiB used (351 KiB of published assets) | ~456 KiB free |
 
-El túnel remoto no se enlaza si `PINGGY_ENABLED` está desactivado: el
-compilador elimina la ruta muerta y el coste es de **0 B**. Con el túnel
-habilitado, la aplicación crece **19.200 B** (el cliente SSH y el servicio que
-lo envuelve), sin aumento de RAM estática. La pila criptográfica de PSA
-Crypto ya estaba en el firmware por el TLS del programador de tareas, así que
-el coste real del SSH es bajo.
+The remote tunnel is not linked when `PINGGY_ENABLED` is disabled: the compiler removes the dead path and the cost is **0 B**. With the tunnel enabled, the application grows by **19,200 B** (the SSH client and the service wrapping it), with no increase in static RAM. The PSA Crypto stack was already in the firmware because of the scheduler's TLS, so the real cost of SSH is low.
 
-Bluetooth es la partida más grande: la diferencia entre la build con BLE y la
-build sin él es de **158.412 B de flash** (2.127.247 − 1.968.835) y **4.296 B
-de RAM estática**. Incluye el periférico NimBLE con su pila y el servicio GATT
-en C++ (la interfaz del panel va embebida en las dos builds). Con
-`BLUETOOTH_ENABLED=false` el compilador elimina toda la ruta y el coste es de
-**0 B**.
+Bluetooth is the largest item: the difference between the BLE build and the build without it is **158,412 B of flash** (2,127,247 − 1,968,835) and **4,296 B of static RAM**. It includes the NimBLE peripheral with its stack and the GATT service in C++ (the panel interface is embedded in both builds). With `BLUETOOTH_ENABLED=false` the compiler removes the whole path and the cost is **0 B**.
 
-Integrar las secciones de Cámaras IP y Bluetooth en el panel (antes eran
-paquetes sembrados en LittleFS) no cambia el presupuesto: la interfaz sigue
-embebida en la aplicación, pero ahora forma parte de `app.js` y `app.css`.
+Integrating the IP cameras and Bluetooth sections into the panel (they used to be packages seeded in LittleFS) does not change the budget: the interface is still embedded in the application, but now it is part of `app.js` and `app.css`.
 
-El servicio de cámaras (descubrimiento WS-Discovery y sonda RTSP) con su MD5
-propio y el módulo ONVIF reescrito suman unos **34,5 KB de flash** frente a la
-build anterior. Por eso la partición de la aplicación pasó de 2 MiB a **2,5 MiB**:
-con BLE activo quedan unos **494 KB** de margen, suficiente para añadir otro
-servicio sin volver a tocar el mapa de particiones.
+The camera service (WS-Discovery and the RTSP probe) with its own MD5 and the rewritten ONVIF module add about **34.5 KB of flash** compared to the previous build. That is why the application partition went from 2 MiB to **2.5 MiB**: with BLE enabled there are about **494 KB** of margin left, enough to add another service without touching the partition map again.
 
-El uso que informa LittleFS (`esp_littlefs_info`) incluye sus propios bloques de metadatos y el *copy-on-write*: los recursos publicados ocupan realmente unos **343 KiB** (`js/app.js` 178 KB, `js/sweetalert2.all.min.js` 77 KB, `css/app.css` 44 KB e `index.html` 43 KB) y el volumen usado en la placa ronda los **440 KiB**.
+The usage reported by LittleFS (`esp_littlefs_info`) includes its own metadata blocks and the *copy-on-write* overhead: the published assets really take about **343 KiB** (`js/app.js` 178 KB, `js/sweetalert2.all.min.js` 77 KB, `css/app.css` 44 KB and `index.html` 43 KB) and the volume used on the board is around **440 KiB**.
 
-Qué se hizo:
+What was done:
 
-- **Particiones reequilibradas**: la aplicación pasó de 1,5 MiB a 2 MiB y después a 2,5 MiB, se reservaron 512 KiB para la base de datos y LittleFS bajó de 2,375 MiB a 896 KiB.
-- **Base de datos fuera de LittleFS**: la partición `db` con FAT y wear-levelling elimina el cuello de botella del *copy-on-write* de LittleFS (ver [Registros](#registros-sqlite)).
-- **Transacciones explícitas** en el CRUD de SQLite: reduces a la mitad el tiempo de las operaciones de escritura.
-- **Eliminados los `std::ostringstream`** de `cron_expression.cpp` y `scheduler_service.cpp`: arrastraban `std::locale` completo. −158 KB de flash y −4,5 KB de RAM estática.
-- **Pilas ajustadas**: `main_task` 4096 → 8192 (el analizador de SQLite necesita ~3,5 KB de pila), `tcpip_task` 3072 → 2560, servidor HTTP 6144 → 10240 (sirve SQLite y las consultas de la base de datos), tarea de reconexión Wi-Fi 4096 → 3072.
-- **Desactivados** SoftAP (`CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n`), IPv6 en lwIP (`CONFIG_LWIP_IPV6=n`) y el log del bootloader en modo `WARN`.
-- `CONFIG_LIBC_NEWLIB` se descartó: ocupaba 38 KB más que picolibc.
-- **Recursos minificados** antes de incrustarlos y de publicarlos: el panel ocupa 246.977 B en lugar de 315.650 B (−21,7 %).
+- **Rebalanced partitions**: the application went from 1.5 MiB to 2 MiB and then to 2.5 MiB, 512 KiB were reserved for the database and LittleFS went down from 2.375 MiB to 896 KiB.
+- **Database out of LittleFS**: the `db` partition with FAT and wear-levelling removes the *copy-on-write* bottleneck of LittleFS (see [Records](#records-sqlite)).
+- **Explicit transactions** in the SQLite CRUD: they halve the time of write operations.
+- **Removed the `std::ostringstream` uses** in `cron_expression.cpp` and `scheduler_service.cpp`: they pulled in the whole `std::locale` machinery. −158 KB of flash and −4.5 KB of static RAM.
+- **Adjusted stacks**: `main_task` 4096 → 8192 (the SQLite parser needs ~3.5 KB of stack), `tcpip_task` 3072 → 2560, HTTP server 6144 → 10240 (it serves SQLite and the database queries), Wi-Fi reconnect task 4096 → 3072.
+- **Disabled** SoftAP (`CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n`), IPv6 in lwIP (`CONFIG_LWIP_IPV6=n`) and the bootloader log in `WARN` mode.
+- `CONFIG_LIBC_NEWLIB` was discarded: it took 38 KB more than picolibc.
+- **Minified assets** before embedding and publishing them: the panel takes 246,977 B instead of 315,650 B (−21.7%).
 
-El multiidioma añade unos 38 KB de flash y el terminal web unos 30 KB (servicio en C++ + panel y listas en el frontend): el diccionario y el runtime viajan dentro de `src/assets/js/app.js`, que se embebe en la imagen de fábrica. El consumo de RAM es irrelevante (todo es cadena constante en flash) y el margen sigue siendo amplio.
+Multilingual support adds about 38 KB of flash and the web terminal about 30 KB (C++ service + panel and lists in the frontend): the dictionary and the runtime travel inside `src/assets/js/app.js`, which is embedded in the factory image. The RAM usage is irrelevant (everything is constant strings in flash) and the margin is still wide.
 
-El módulo de Registros es el que más flash consume: la amalgama oficial de SQLite 3.54.1 recortada (`SQLITE_OMIT_*`) ocupa unos 290 KB de flash y no usa RAM estática apreciable. El presupuesto de heap sigue siendo el recurso escaso: ~211 KB libres, con un mínimo histórico de ~104 KB durante las operaciones de base de datos.
+The Records module is the biggest flash consumer: the trimmed official SQLite 3.54.1 amalgamation (`SQLITE_OMIT_*`) takes about 290 KB of flash and uses no appreciable static RAM. The heap budget is still the scarce resource: ~211 KB free, with an all-time minimum of ~104 KB during database operations.
 
-Límites que **no** conviene tocar:
+Limits that **should not** be touched:
 
-- **Buffers TCP de lwIP** (`CONFIG_LWIP_TCP_WND_DEFAULT`, `CONFIG_LWIP_TCP_SND_BUF_DEFAULT`): bajarlos a 2920 rompe la cadena de certificados de Cloudflare, que llega en una ráfaga de ~3,5 KB.
-- **Buffers de Wi-Fi** (`CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM`, `CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM`, `CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM`): reducir el pool provoca la misma falla de handshake TLS. Se mantienen los valores por defecto del IDF.
+- **lwIP TCP buffers** (`CONFIG_LWIP_TCP_WND_DEFAULT`, `CONFIG_LWIP_TCP_SND_BUF_DEFAULT`): lowering them to 2920 breaks the Cloudflare certificate chain, which arrives in a burst of ~3.5 KB.
+- **Wi-Fi buffers** (`CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM`, `CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM`, `CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM`): shrinking the pool causes the same TLS handshake failure. The IDF defaults are kept.
 
-Sobre las specifications del vendedor (448 KB de ROM, 520 KB de SRAM, 16 KB de SRAM RTC): en el ESP32 original la ROM es *mask ROM* del fabricante y no la usa la aplicación, y los 520 KB de SRAM se reparten entre 320 KB de DRAM, 64 KB de IRAM, 128 KB de IRAM/DRAM de instruction fetch y 16 KB de RTC. El presupuesto realmente disponible para el firmware es, por tanto, **~250 KB de heap** en ejecución, que es el número que condiciona cualquier runtime adicional.
-
+About the vendor specifications (448 KB of ROM, 520 KB of SRAM, 16 KB of RTC SRAM): on the original ESP32 the ROM is the manufacturer's *mask ROM* and is not used by the application, and the 520 KB of SRAM are split into 320 KB of DRAM, 64 KB of IRAM, 128 KB of instruction-fetch IRAM/DRAM and 16 KB of RTC. The budget really available to the firmware is therefore **~250 KB of heap** at runtime, which is the number that constrains any additional runtime.
 
 ## API
 
 ### `GET /api/health`
 
-Público. Devuelve estado, uptime y datos básicos de Wi-Fi.
+Public. Returns status, uptime and basic Wi-Fi data.
 
 ```bash
 curl http://ESP32_IP/api/health
@@ -745,7 +661,7 @@ curl http://ESP32_IP/api/health
 
 ### `GET /api/system`
 
-Devuelve CPU, RAM, PSRAM, flash, LittleFS, tareas y particiones.
+Returns CPU, RAM, PSRAM, flash, LittleFS, tasks and partitions.
 
 ```bash
 curl http://ESP32_IP/api/system
@@ -753,7 +669,7 @@ curl http://ESP32_IP/api/system
 
 ### `GET /api/files`
 
-Lista el contenido de un directorio de LittleFS. Sin parámetros devuelve la raíz.
+Lists the contents of a LittleFS directory. Without parameters it returns the root.
 
 ```bash
 curl http://ESP32_IP/api/files
@@ -787,97 +703,93 @@ curl "http://ESP32_IP/api/files?path=css"
 }
 ```
 
-- `type` es `file` o `directory`; las carpetas se devuelven antes que los archivos.
-- `protected` marca los recursos del sistema (`index.html`, `css/app.css`, `js/app.js`) y sus carpetas (`css`, `js`).
-- `404 not_found` si el directorio no existe y `400 not_a_directory` si la ruta es un archivo.
-- El parámetro `path` es una ruta relativa con `/`; se rechazan `..` y los nombres con caracteres no permitidos.
+- `type` is `file` or `directory`; folders are returned before files.
+- `protected` marks the system assets (`index.html`, `css/app.css`, `js/app.js`) and their folders (`css`, `js`).
+- `404 not_found` if the directory does not exist and `400 not_a_directory` if the path is a file.
+- The `path` parameter is a relative path with `/`; `..` and names with disallowed characters are rejected.
 
-### `GET /api/files/download?path={ruta}`
+### `GET /api/files/download?path={path}`
 
-Protegido. Descarga un archivo de LittleFS como adjunto. La interfaz lo usa desde el botón de descarga de cada fila del gestor de archivos.
+Protected. Downloads a LittleFS file as an attachment. The interface uses it from the download button of each row in the file manager.
 
 ```bash
-curl -H 'Authorization: Bearer TU_TOKEN' \
+curl -H 'Authorization: Bearer YOUR_TOKEN' \
   -OJ "http://ESP32_IP/api/files/download?path=css/app.css"
 ```
 
-- `Content-Disposition: attachment; filename="app.css"` y el `Content-Type` deducido de la extensión.
-- `404 not_found` si el archivo no existe, `400 not_a_file` si la ruta es una carpeta y `400 invalid_path` si la ruta no es válida.
-- La descarga **no** puede ser un enlace directo en el navegador: la API exige el token Bearer, así que el frontend la pide con `fetch` y entrega el contenido como un blob.
+- `Content-Disposition: attachment; filename="app.css"` and the `Content-Type` deduced from the extension.
+- `404 not_found` if the file does not exist, `400 not_a_file` if the path is a folder and `400 invalid_path` if the path is not valid.
+- The download **cannot** be a direct link in the browser: the API requires the Bearer token, so the frontend requests it with `fetch` and hands the content over as a blob.
 
 ### `POST /api/directories`
 
-Crea una carpeta, incluidas las carpetas padre que falten.
+Creates a folder, including any missing parent folders.
 
 ```bash
 curl -X POST -H 'Content-Type: application/json' \
-  -d '{"path":"proyecto/sub"}' \
+  -d '{"path":"project/sub"}' \
   http://ESP32_IP/api/directories
 ```
 
-También se puede enviar el nombre y la carpeta padre por separado:
+The name and the parent folder can also be sent separately:
 
 ```bash
 curl -X POST -H 'Content-Type: application/json' \
-  -d '{"name":"sub","parent":"proyecto"}' \
+  -d '{"name":"sub","parent":"project"}' \
   http://ESP32_IP/api/directories
 ```
 
-- `201 Created` con la ruta creada.
-- `409 already_exists` si ya hay una entrada con ese nombre.
-- `400 invalid_path` si la ruta no es válida.
+- `201 Created` with the created path.
+- `409 already_exists` if an entry with that name already exists.
+- `400 invalid_path` if the path is not valid.
 
-### `PUT /api/files/{ruta}`
+### `PUT /api/files/{path}`
 
-Sube o reemplaza un archivo. La ruta es relativa a la raíz de LittleFS y puede incluir carpetas; las carpetas padre se crean si no existen. El cuerpo es el contenido binario del archivo.
+Uploads or replaces a file. The path is relative to the LittleFS root and may include folders; parent folders are created if they do not exist. The body is the binary content of the file.
 
 ```bash
 curl --upload-file ./app.css \
   -X PUT http://ESP32_IP/api/files/css/app.css
 ```
 
-**Se admite cualquier tipo de archivo**: no hay lista blanca de extensiones. El nombre puede incluir o no extensión (`LICENSE`, `Makefile` o `datos.bin` son válidos). Las únicas restricciones son:
+**Any file type is accepted**: there is no extension allowlist. The name may or may not include an extension (`LICENSE`, `Makefile` or `data.bin` are valid). The only restrictions are:
 
-- `400 invalid_name` si el nombre tiene caracteres no permitidos, está vacío, es oculto (empieza por `.`) o termina en `.`.
-- `400 invalid_path` si la ruta contiene `..` o caracteres no permitidos.
-- `413 file_too_large` si el archivo supera `MAX_UPLOAD_BYTES` (512 KB por defecto, configurable en `.env`).
+- `400 invalid_name` if the name has disallowed characters, is empty, is hidden (starts with `.`) or ends in `.`.
+- `400 invalid_path` if the path contains `..` or disallowed characters.
+- `413 file_too_large` if the file exceeds `MAX_UPLOAD_BYTES` (512 KB by default, configurable in `.env`).
 
-La escritura se realiza primero en un temporal y se publica mediante `rename`, por lo que una subida interrumpida no deja un recurso final parcial.
+The write goes first to a temporary file and is published with `rename`, so an interrupted upload never leaves a partial final asset.
 
-Al servir los archivos, el servidor deduce el `Content-Type` de la extensión. Los tipos conocidos (HTML, CSS, JS, JSON, SVG, PNG, JPEG, GIF, WebP, ICO, TXT y WOFF2) reciben su tipo real; el resto se sirve como `application/octet-stream`, de modo que el navegador los descarga en lugar de interpretarlos.
+When serving files, the server deduces the `Content-Type` from the extension. Known types (HTML, CSS, JS, JSON, SVG, PNG, JPEG, GIF, WebP, ICO, TXT and WOFF2) get their real type; everything else is served as `application/octet-stream`, so the browser downloads them instead of interpreting them.
 
-### `DELETE /api/files/{ruta}`
+### `DELETE /api/files/{path}`
 
-Elimina un archivo o una carpeta. Si es una carpeta, el borrado es recursivo.
+Deletes a file or a folder. If it is a folder, the deletion is recursive.
 
 ```bash
 curl -X DELETE http://ESP32_IP/api/files/css/app.css
-curl -X DELETE http://ESP32_IP/api/files/proyecto
+curl -X DELETE http://ESP32_IP/api/files/project
 ```
 
-Los recursos del sistema están protegidos: el borrado de `index.html`, `css/app.css`, `js/app.js`, `js/sweetalert2.all.min.js`, `css` o `js` responde `409 protected_file`. También se rechaza el borrado de una carpeta que contenga un recurso protegido. Las carpetas `modules/` (paquetes del usuario) y `private/` (datos de las secciones del panel, que viven fuera de la raíz web) también están protegidas: no se listan, no se suben y no se borran desde el gestor de archivos.
+System assets are protected: deleting `index.html`, `css/app.css`, `js/app.js`, `js/sweetalert2.all.min.js`, `css` or `js` answers `409 protected_file`. Deleting a folder that contains a protected asset is rejected too. The `modules/` (user packages) and `private/` (data of the panel sections, which live outside the web root) folders are also protected: they are not listed, uploaded or deleted from the file manager.
 
-### Recursos estáticos
+### Static assets
 
-Las rutas del servidor web se corresponden 1:1 con el sistema de archivos:
+The web server paths map 1:1 to the filesystem:
 
 ```text
 /                       -> index.html
 /css/app.css            -> css/app.css
 /js/app.js              -> js/app.js
 /js/sweetalert2.all.min.js -> js/sweetalert2.all.min.js
-/mi_carpeta/archivo.txt -> mi_carpeta/archivo.txt
+/my_folder/file.txt     -> my_folder/file.txt
 ```
 
-Si falta un recurso del sistema en LittleFS, el servidor responde con la copia embebida equivalente.
+If a system asset is missing from LittleFS, the server answers with the equivalent embedded copy.
 
 ### `GET /api/modules`
 
-Devuelve el catálogo de módulos con su estado actual: los módulos fijos del
-panel (`origin: "builtin"`, sin `required`) y los paquetes instalados
-(`origin: "installed"`), con sus permisos, sus límites y su campo
-`same_origin` (siempre `false`: el marco de un módulo nunca comparte el
-origen del panel).
+Returns the module catalog with its current state: the panel's fixed modules (`origin: "builtin"`, without `required`) and the installed packages (`origin: "installed"`), with their permissions, their limits and their `same_origin` field (always `false`: a module frame never shares the panel's origin).
 
 ```bash
 curl http://ESP32_IP/api/modules
@@ -910,8 +822,7 @@ curl http://ESP32_IP/api/modules
 
 ### `GET /api/modules/catalog`
 
-Lista los **paquetes instalados** (los que se pueden actualizar o quitar). Las
-secciones integradas del firmware no aparecen aquí: no se pueden desinstalar.
+Lists the **installed packages** (the ones that can be updated or removed). The firmware's built-in sections do not appear here: they cannot be uninstalled.
 
 ```bash
 curl http://ESP32_IP/api/modules/catalog
@@ -919,62 +830,46 @@ curl http://ESP32_IP/api/modules/catalog
 
 ### `POST /api/modules/install`
 
-Registra un paquete ya subido en el dispositivo. El flujo completo es:
+Registers a package already uploaded to the device. The full flow is:
 
-1. El navegador abre el ZIP, lo normaliza y sube cada fichero con
-   `PUT /api/files/modules/{id}/{ruta}` (cuerpo binario). El firmware no
-   necesita descomprimir ZIP: no hay ninguna biblioteca de ese tipo en la flash.
-2. `POST /api/modules/install` con `{"id": "mi-modulo"}` valida el manifiesto
-   `module.json`, comprueba que los ficheros declarados existen y da de alta el
-   módulo. Responde `201 Created` con su descriptor.
+1. The browser opens the ZIP, normalizes it and uploads each file with
+   `PUT /api/files/modules/{id}/{path}` (binary body). The firmware does not
+   need to unzip anything: there is no ZIP library in flash.
+2. `POST /api/modules/install` with `{"id": "my-module"}` validates the
+   `module.json` manifest, checks that the declared files exist and registers
+   the module. It answers `201 Created` with its descriptor.
 
 ```bash
-# 1. Subir los ficheros del paquete
+# 1. Upload the package files
 curl -X PUT --data-binary @module.json \
   -H 'Content-Type: application/octet-stream' \
-  http://ESP32_IP/api/files/modules/mi-modulo/module.json
+  http://ESP32_IP/api/files/modules/my-module/module.json
 
-# 2. Registrar el modulo
+# 2. Register the module
 curl -X POST -H 'Content-Type: application/json' \
-  -d '{"id":"mi-modulo"}' \
+  -d '{"id":"my-module"}' \
   http://ESP32_IP/api/modules/install
 ```
 
-Errores: `400 invalid_module` (identificador no válido), `409 already_installed`
-(ya hay un paquete con ese `id`), `400 invalid_manifest` (manifiesto
-incorrecto o ficheros declarados que no existen) y `404 package_not_found` (no
-se han subido los archivos del paquete).
+Errors: `400 invalid_module` (invalid identifier), `409 already_installed` (a package with that `id` already exists), `400 invalid_manifest` (wrong manifest or declared files that do not exist) and `404 package_not_found` (the package files have not been uploaded).
 
 ### `GET/PUT/DELETE /api/modules/{id}`
 
-Consulta el descriptor de un módulo, vuelve a validar su manifiesto tras
-actualizar sus archivos o lo desinstala (borrando también sus datos privados).
-Las secciones integradas del firmware responden `403 builtin_module` al desinstalarlos.
+Reads a module descriptor, revalidates its manifest after updating its files or uninstalls it (also deleting its private data). The firmware's built-in sections answer `403 builtin_module` when uninstalled.
 
-### `GET /api/modules/{id}/asset?path={ruta}`
+### `GET /api/modules/{id}/asset?path={path}`
 
-Sirve un fichero del **directorio privado** de un módulo. La ruta es relativa a
-ese directorio (`modules/{id}/data/` para los paquetes y `private/{id}/data/`
-para las secciones del panel) y el firmware la resuelve: no puede salir de él
-(`..`, rutas absolutas o componentes ocultos se rechazan con
-`400 invalid_path`). Un módulo sin permiso `storage` recibe
-`403 module_permission_denied`, y uno desactivado `403 module_disabled`.
+Serves a file from a module's **private directory**. The path is relative to that directory (`modules/{id}/data/` for packages and `private/{id}/data/` for the panel sections) and the firmware resolves it: it cannot escape it (`..`, absolute paths or hidden components are rejected with `400 invalid_path`). A module without the `storage` permission gets `403 module_permission_denied`, and a disabled one gets `403 module_disabled`.
 
-Es la vía que usa la acción `asset` del puente: el navegador pide el recurso
-al firmware y lo convierte en una URL de datos, sin que el ESP32 tenga que
-guardar el fichero en memoria.
+This is the route used by the bridge's `asset` action: the browser requests the asset from the firmware and turns it into a data URL, without the ESP32 having to keep the file in memory.
 
 ```bash
-curl 'http://ESP32_IP/api/modules/termostato/asset?path=capturas%2Ffoto.jpg'
+curl 'http://ESP32_IP/api/modules/thermostat/asset?path=captures%2Fphoto.jpg'
 ```
 
-### `POST /api/modules/{id}/enable`, `/disable` y `/invoke`
+### `POST /api/modules/{id}/enable`, `/disable` and `/invoke`
 
-Activa, desactiva o ejecuta una acción de un módulo. Las acciones disponibles
-son `storage.list`, `storage.read`, `storage.write`, `storage.delete`,
-`http.request`, `metrics.read`, `schedule.list`, `log.write` y
-`bluetooth.status`; cada una exige el permiso correspondiente en el manifiesto
-(`403 module_permission_denied` si falta).
+Enables, disables or runs an action of a module. The available actions are `storage.list`, `storage.read`, `storage.write`, `storage.delete`, `http.request`, `metrics.read`, `schedule.list`, `log.write` and `bluetooth.status`; each one requires the corresponding permission in the manifest (`403 module_permission_denied` if missing).
 
 ```bash
 curl -X POST -H 'Content-Type: application/json' \
@@ -1000,7 +895,7 @@ curl -X POST -H 'Content-Type: application/json' \
 
 ### `PUT /api/modules`
 
-Activa o desactiva módulos. Solo se modifican los módulos indicados.
+Enables or disables modules. Only the given modules are modified.
 
 ```bash
 curl -X PUT -H 'Content-Type: application/json' \
@@ -1008,13 +903,13 @@ curl -X PUT -H 'Content-Type: application/json' \
   http://ESP32_IP/api/modules
 ```
 
-- `404 unknown_module` si el identificador no existe.
-- `400 required_module` si se intenta desactivar un módulo obligatorio.
-- `400 invalid_modules` si el cuerpo no es un objeto de booleanos.
+- `404 unknown_module` if the identifier does not exist.
+- `400 required_module` if trying to disable a mandatory module.
+- `400 invalid_modules` if the body is not an object of booleans.
 
 ### `GET /api/settings/locale`
 
-Público. Devuelve el idioma de la interfaz y los idiomas disponibles. No requiere token porque la interfaz tiene que poder conocer el idioma antes de que el administrador introduzca el token.
+Public. Returns the interface language and the available languages. It requires no token because the interface must be able to know the language before the administrator enters the token.
 
 ```bash
 curl http://ESP32_IP/api/settings/locale
@@ -1030,7 +925,7 @@ curl http://ESP32_IP/api/settings/locale
 
 ### `PUT /api/settings/locale`
 
-Cambia el idioma de la interfaz y lo guarda en NVS. **Protegido**: requiere el token Bearer si el firmware tiene `ADMIN_TOKEN` configurado.
+Changes the interface language and stores it in NVS. **Protected**: it requires the Bearer token if the firmware has `ADMIN_TOKEN` configured.
 
 ```bash
 curl -X PUT -H 'Content-Type: application/json' \
@@ -1038,12 +933,12 @@ curl -X PUT -H 'Content-Type: application/json' \
   http://ESP32_IP/api/settings/locale
 ```
 
-- `400 invalid_locale` si falta la clave `locale` o el idioma no está entre los disponibles.
-- `500 storage_error` si NVS no permite guardar la preferencia.
+- `400 invalid_locale` if the `locale` key is missing or the language is not among the available ones.
+- `500 storage_error` if NVS cannot store the preference.
 
 ### `GET /api/schedules`
 
-Devuelve las tareas programadas, la hora del dispositivo y el desfase aplicado.
+Returns the scheduled tasks, the device time and the applied offset.
 
 ```bash
 curl http://ESP32_IP/api/schedules
@@ -1051,13 +946,13 @@ curl http://ESP32_IP/api/schedules
 
 ### `POST /api/schedules`
 
-Crea una tarea programada.
+Creates a scheduled task.
 
 ```bash
 curl -X POST -H 'Content-Type: application/json' \
   -d '{
-        "name": "Consultar sensor",
-        "url": "https://ejemplo.com/api/datos",
+        "name": "Query sensor",
+        "url": "https://example.com/api/data",
         "method": "POST",
         "body": "{\"id\":1}",
         "cron_expression": "*/15 * * * *",
@@ -1067,23 +962,23 @@ curl -X POST -H 'Content-Type: application/json' \
   http://ESP32_IP/api/schedules
 ```
 
-Las cabeceras también pueden enviarse como objeto: `{"Content-Type":"application/json"}`.
+Headers can also be sent as an object: `{"Content-Type":"application/json"}`.
 
-### `PUT /api/schedules/{id}` y `DELETE /api/schedules/{id}`
+### `PUT /api/schedules/{id}` and `DELETE /api/schedules/{id}`
 
-Actualizan o eliminan una tarea. `PUT` reemplaza todos los campos de la tarea.
+Update or delete a task. `PUT` replaces all the fields of the task.
 
 ### `POST /api/schedules/{id}/run`
 
-Encola una ejecución manual y responde `202 Accepted` sin bloquear el servidor HTTP. El resultado queda registrado en la tarea y se consulta en `GET /api/schedules`.
+Queues a manual run and answers `202 Accepted` without blocking the HTTP server. The result is recorded in the task and can be read with `GET /api/schedules`.
 
 ```bash
 curl -X POST http://ESP32_IP/api/schedules/1/run
 ```
 
-### `GET /api/scheduler/settings` y `PUT /api/scheduler/settings`
+### `GET /api/scheduler/settings` and `PUT /api/scheduler/settings`
 
-Lee o actualiza el desfase horario del programador, en minutos respecto de UTC. El panel lo pide en **horas** (`-3` para Argentina) y convierte a minutos al guardar.
+Reads or updates the scheduler timezone offset, in minutes from UTC. The panel asks for it in **hours** (`-3` for Argentina) and converts to minutes when saving.
 
 ```bash
 curl -X PUT -H 'Content-Type: application/json' \
@@ -1093,10 +988,10 @@ curl -X PUT -H 'Content-Type: application/json' \
 
 ### `GET /api/terminal`
 
-Protegido. Devuelve la lista de comandos admitidos por el terminal, con la clave de traducción de cada descripción para que la interfaz la muestre en el idioma activo.
+Protected. Returns the list of commands supported by the terminal, with the translation key of each description so the interface can show it in the active language.
 
 ```bash
-curl -H 'Authorization: Bearer TU_TOKEN' http://ESP32_IP/api/terminal
+curl -H 'Authorization: Bearer YOUR_TOKEN' http://ESP32_IP/api/terminal
 ```
 
 ```json
@@ -1104,18 +999,18 @@ curl -H 'Authorization: Bearer TU_TOKEN' http://ESP32_IP/api/terminal
   "ok": true,
   "commands": [
     {"name": "help", "description_key": "cmd_help"},
-    {"name": "ls [ruta]", "description_key": "cmd_ls"}
+    {"name": "ls [path]", "description_key": "cmd_ls"}
   ]
 }
 ```
 
 ### `POST /api/terminal`
 
-Protegido. Ejecuta una línea de comando y devuelve su salida.
+Protected. Runs a command line and returns its output.
 
 ```bash
 curl -X POST -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer TU_TOKEN' \
+  -H 'Authorization: Bearer YOUR_TOKEN' \
   -d '{"command":"uptime"}' \
   http://ESP32_IP/api/terminal
 ```
@@ -1124,21 +1019,21 @@ curl -X POST -H 'Content-Type: application/json' \
 {
   "ok": true,
   "exit_code": 0,
-  "output": "Activo 3d 4h 5m 6s\nCores: 2 a 160 MHz",
+  "output": "Up 3d 4h 5m 6s\nCores: 2 at 160 MHz",
   "clear": false
 }
 ```
 
-- `400 invalid_command` si falta la clave `command`.
-- `403 module_disabled` si el módulo Terminal está desactivado.
-- `ok: false` y `exit_code: 1` cuando el comando no existe o no se puede ejecutar.
+- `400 invalid_command` if the `command` key is missing.
+- `403 module_disabled` if the Terminal module is disabled.
+- `ok: false` and `exit_code: 1` when the command does not exist or cannot be run.
 
 ### `GET /api/records`
 
-Protegido. Devuelve los registros almacenados en la base de datos SQLite.
+Protected. Returns the records stored in the SQLite database.
 
 ```bash
-curl -H 'Authorization: Bearer TU_TOKEN' http://ESP32_IP/api/records
+curl -H 'Authorization: Bearer YOUR_TOKEN' http://ESP32_IP/api/records
 ```
 
 ```json
@@ -1148,10 +1043,10 @@ curl -H 'Authorization: Bearer TU_TOKEN' http://ESP32_IP/api/records
   "records": [
     {
       "id": 1,
-      "name": "Sensor exterior",
-      "category": "Sensores",
+      "name": "Outdoor sensor",
+      "category": "Sensors",
       "quantity": 3,
-      "notes": "Medición cada hora",
+      "notes": "Measured every hour",
       "created_at": 1793020024,
       "updated_at": 1793020024
     }
@@ -1161,33 +1056,33 @@ curl -H 'Authorization: Bearer TU_TOKEN' http://ESP32_IP/api/records
 
 ### `POST /api/records`
 
-Protegido. Crea un registro.
+Protected. Creates a record.
 
 ```bash
 curl -X POST -H 'Content-Type: application/json' \
-  -d '{"name":"Sensor exterior","category":"Sensores","quantity":3,"notes":"Medición cada hora"}' \
+  -d '{"name":"Outdoor sensor","category":"Sensors","quantity":3,"notes":"Measured every hour"}' \
   http://ESP32_IP/api/records
 ```
 
-- `400 invalid_record` si falta el nombre, si un texto supera su longitud máxima o si la cantidad está fuera de rango.
-- `409 too_many_records` si se alcanza el límite de 500 registros.
-- `503 database_unavailable` si la base de datos no se pudo abrir.
+- `400 invalid_record` if the name is missing, a text exceeds its maximum length or the quantity is out of range.
+- `409 too_many_records` if the limit of 500 records is reached.
+- `503 database_unavailable` if the database could not be opened.
 
-### `GET /api/records/{id}`, `PUT /api/records/{id}` y `DELETE /api/records/{id}`
+### `GET /api/records/{id}`, `PUT /api/records/{id}` and `DELETE /api/records/{id}`
 
-Protegidos. Consultan, actualizan y eliminan un registro. `404 not_found` si el identificador no existe.
+Protected. Read, update and delete a record. `404 not_found` if the identifier does not exist.
 
-### Tablas propias
+### Custom tables
 
-Protegidas. La tabla de endpoints está en [Registros (SQLite)](#api). En resumen:
+Protected. The endpoint table is in [Records (SQLite)](#api). In short:
 
 ```bash
-# Crear una tabla propia
+# Create a custom table
 curl -X POST -H 'Content-Type: application/json' \
-  -d '{"name":"Inventario","description":"","fields":[{"name":"Producto","type":"text","required":true},{"name":"Cantidad","type":"number"}]}' \
+  -d '{"name":"Inventory","description":"","fields":[{"name":"Product","type":"text","required":true},{"name":"Quantity","type":"number"}]}' \
   http://ESP32_IP/api/record-tables
 
-# Listar sus filas (100 por página)
+# List its rows (100 per page)
 curl "http://ESP32_IP/api/record-tables/1/rows?limit=100&offset=0"
 ```
 
@@ -1199,32 +1094,32 @@ curl "http://ESP32_IP/api/record-tables/1/rows?limit=100&offset=0"
   "limit": 100,
   "offset": 0,
   "rows": [
-    {"id": 150, "values": ["Teclado", "3"], "created_at": 1793044586, "updated_at": 1793044586}
+    {"id": 150, "values": ["Keyboard", "3"], "created_at": 1793044586, "updated_at": 1793044586}
   ]
 }
 ```
 
-- `limit` se acota a 500 y `offset` a 500; los valores ausentes, inválidos o negativos usan el valor por defecto (100 y 0).
-- Las filas se devuelven de la más reciente a la más antigua.
-- Las listas se envían **por partes** (`Transfer-Encoding: chunked`): con cientos de filas, construir el JSON completo en memoria agotaría el heap del ESP32 y la petición fallaría sin respuesta.
-- `400 invalid_table` / `400 invalid_row` si la definición o los valores no son válidos, `404 not_found` si la tabla o la fila no existen, `409 too_many_tables` / `409 too_many_rows` si se supera un límite y `507 database_full` si la partición de la base de datos está llena.
+- `limit` is clamped to 500 and `offset` to 500; missing, invalid or negative values use the default (100 and 0).
+- Rows are returned from newest to oldest.
+- Lists are sent **in chunks** (`Transfer-Encoding: chunked`): with hundreds of rows, building the whole JSON in memory would exhaust the ESP32 heap and the request would fail without a response.
+- `400 invalid_table` / `400 invalid_row` if the definition or the values are not valid, `404 not_found` if the table or row does not exist, `409 too_many_tables` / `409 too_many_rows` if a limit is exceeded and `507 database_full` if the database partition is full.
 
-### Copias de seguridad de la base de datos
+### Database backups
 
-Protegidas. La tabla de endpoints está en [Registros (SQLite)](#api). En resumen:
+Protected. The endpoint table is in [Records (SQLite)](#api). In short:
 
 ```bash
-# Estado de la base de datos
-curl -H 'Authorization: Bearer TU_TOKEN' http://ESP32_IP/api/database
+# Database status
+curl -H 'Authorization: Bearer YOUR_TOKEN' http://ESP32_IP/api/database
 
-# Descargar la copia (fichero records-AAAAMMDD-HHMMSS.db)
-curl -H 'Authorization: Bearer TU_TOKEN' \
-  -o copia.db http://ESP32_IP/api/database/backup
+# Download the backup (records-YYYYMMDD-HHMMSS.db file)
+curl -H 'Authorization: Bearer YOUR_TOKEN' \
+  -o backup.db http://ESP32_IP/api/database/backup
 
-# Restaurar una copia
-curl -X POST -H 'Authorization: Bearer TU_TOKEN' \
+# Restore a backup
+curl -X POST -H 'Authorization: Bearer YOUR_TOKEN' \
   -H 'Content-Type: application/octet-stream' \
-  --data-binary @copia.db http://ESP32_IP/api/database/restore
+  --data-binary @backup.db http://ESP32_IP/api/database/restore
 ```
 
 ```json
@@ -1237,17 +1132,17 @@ curl -X POST -H 'Authorization: Bearer TU_TOKEN' \
 }
 ```
 
-- La descarga es binaria y se envía por partes (`Transfer-Encoding: chunked`), con `Content-Disposition: attachment`.
-- La restauración acepta el cuerpo binario tal cual (`Content-Type: application/octet-stream`) y responde `{"ok": true, "restored": true, "size": 69632}`.
-- `400 invalid_backup` si el fichero no es una base de datos SQLite válida, `400 incomplete_upload` si la subida se corta, `413 backup_too_large` si supera los 512 KiB y `507 database_full` si no hay espacio en la partición.
-- Restaurar **sustituye** todos los datos: es la operación que usa el botón «Restaurar copia» del panel, previa confirmación.
+- The download is binary and sent in chunks (`Transfer-Encoding: chunked`), with `Content-Disposition: attachment`.
+- The restore accepts the raw binary body (`Content-Type: application/octet-stream`) and answers `{"ok": true, "restored": true, "size": 69632}`.
+- `400 invalid_backup` if the file is not a valid SQLite database, `400 incomplete_upload` if the upload is cut short, `413 backup_too_large` if it exceeds 512 KiB and `507 database_full` if there is no room on the partition.
+- Restoring **replaces** all the data: it is the operation behind the panel's "Restore backup" button, after confirmation.
 
 ### `GET /api/tunnel`
 
-Protegida. Devuelve el estado del [túnel remoto](#túnel-remoto-pinggy).
+Protected. Returns the state of the [remote tunnel](#remote-tunnel-pinggy).
 
 ```bash
-curl -H 'Authorization: Bearer TU_TOKEN' http://ESP32_IP/api/tunnel
+curl -H 'Authorization: Bearer YOUR_TOKEN' http://ESP32_IP/api/tunnel
 ```
 
 ```json
@@ -1261,71 +1156,65 @@ curl -H 'Authorization: Bearer TU_TOKEN' http://ESP32_IP/api/tunnel
 }
 ```
 
-- `enabled`: si el túnel se compiló habilitado (`PINGGY_ENABLED`).
-- `state`: `disabled`, `starting`, `connected`, `reconnecting` o `stopped`.
-- `url`: la URL pública. Solo tiene valor mientras el estado es `connected`; al reconectar cambia.
-- `attempts`: número de intentos de conexión desde el arranque.
-- `last_error`: nombre del último error de ESP-IDF (`ESP_ERR_TIMEOUT`, ...). No es texto traducible: sirve para diagnosticar.
+- `enabled`: whether the tunnel was compiled in enabled (`PINGGY_ENABLED`).
+- `state`: `disabled`, `starting`, `connected`, `reconnecting` or `stopped`.
+- `url`: the public URL. It only has a value while the state is `connected`; it changes on reconnect.
+- `attempts`: number of connection attempts since boot.
+- `last_error`: name of the last ESP-IDF error (`ESP_ERR_TIMEOUT`, ...). It is not translatable text: it is meant for diagnostics.
 
-## Autenticación
+## Authentication
 
-Si `ADMIN_TOKEN` tiene un valor, estas operaciones exigen el token en una de
-estas dos cabeceras:
+If `ADMIN_TOKEN` has a value, these operations require the token in one of these two headers:
 
 ```http
-X-Admin-Token: TU_TOKEN
+X-Admin-Token: YOUR_TOKEN
 ```
 
 ```http
-Authorization: Bearer TU_TOKEN
+Authorization: Bearer YOUR_TOKEN
 ```
 
-`X-Admin-Token` es la que usa la interfaz: a través del túnel de Pinggy la
-cabecera `Authorization` la consume el proxy para su autenticación básica y el
-navegador no puede enviar las dos a la vez. El firmware acepta las dos y
-compara el valor en tiempo constante.
+`X-Admin-Token` is the one used by the interface: through the Pinggy tunnel the `Authorization` header is consumed by the proxy for its basic authentication and the browser cannot send both at once. The firmware accepts both and compares the value in constant time.
 
-Se protegen `GET /api/system`, `GET /api/files`, `GET /api/files/download`, `PUT /api/files/*`, `DELETE /api/files/*`, `POST /api/directories`, `GET/PUT /api/modules`, `GET/POST/PUT/DELETE /api/schedules*`, `GET/PUT /api/scheduler/settings`, `GET/POST /api/terminal`, `GET/POST/PUT/DELETE /api/records*`, `GET/POST/PUT/DELETE /api/record-tables*`, `GET /api/database`, `GET /api/database/backup`, `POST /api/database/restore`, `GET /api/tunnel` y `PUT /api/settings/locale`. `GET /api/health`, `GET /api/settings/locale` y los recursos estáticos siguen siendo públicos.
+Protected are `GET /api/system`, `GET /api/files`, `GET /api/files/download`, `PUT /api/files/*`, `DELETE /api/files/*`, `POST /api/directories`, `GET/PUT /api/modules`, `GET/POST/PUT/DELETE /api/schedules*`, `GET/PUT /api/scheduler/settings`, `GET/POST /api/terminal`, `GET/POST/PUT/DELETE /api/records*`, `GET/POST/PUT/DELETE /api/record-tables*`, `GET /api/database`, `GET /api/database/backup`, `POST /api/database/restore`, `GET /api/tunnel` and `PUT /api/settings/locale`. `GET /api/health`, `GET /api/settings/locale` and the static assets remain public.
 
 ```bash
-curl -H 'X-Admin-Token: TU_TOKEN' \
+curl -H 'X-Admin-Token: YOUR_TOKEN' \
   http://ESP32_IP/api/files
 ```
 
-La interfaz guarda el token únicamente en `sessionStorage` de la pestaña actual.
+The interface stores the token only in the `sessionStorage` of the current tab.
 
-`GET /api/health` publica si la API exige token (`authentication_required`). Si
-no lo exige, el panel **no pide el token**: la casilla de Configuración queda
-deshabilitada y se indica que el firmware no lo necesita.
+`GET /api/health` reports whether the API requires a token (`authentication_required`). If it does not, the panel **does not ask for the token**: the Settings field is disabled and the panel states that the firmware does not need one.
 
-## Estructura
+## Structure
 
 ```text
 src/
 ├── main.cpp
 ├── app_config.h
 ├── assets/
-│   ├── index.html                incluye las secciones de cámaras y bluetooth
+│   ├── index.html                includes the cameras and bluetooth sections
 │   ├── css/app.css
 │   └── js/
 │       ├── app.js
 │       └── sweetalert2.all.min.js
 ├── bluetooth/
 │   ├── bluetooth_service.h
-│   └── bluetooth_service.cpp  periférico BLE (NimBLE) con servicio GATT propio
+│   └── bluetooth_service.cpp  BLE peripheral (NimBLE) with a custom GATT service
 ├── camera/
 │   ├── camera_service.h
-│   └── camera_service.cpp     descubrimiento ONVIF, sonda RTSP y captura del fotograma H.264
+│   └── camera_service.cpp     ONVIF discovery, RTSP probe and H.264 keyframe capture
 ├── database/
 │   ├── database_service.h
 │   └── database_service.cpp
 ├── modules/
 │   ├── module_service.h
-│   ├── module_service.cpp     registro de los módulos fijos del panel
+│   ├── module_service.cpp     registry of the panel's fixed modules
 │   ├── module_catalog.h
-│   ├── module_catalog.cpp     catálogo de paquetes y secciones nativas: manifiesto, permisos, NVS
+│   ├── module_catalog.cpp     package and native section catalog: manifest, permissions, NVS
 │   ├── module_runtime.h
-│   └── module_runtime.cpp     acciones limitadas que puede pedir un módulo
+│   └── module_runtime.cpp     limited actions a module can request
 ├── network/
 │   ├── wifi_service.h
 │   ├── wifi_service.cpp
@@ -1353,54 +1242,54 @@ src/
     └── http_server.cpp
 
 components/
-├── esp32_sqlite/          amalgama oficial de SQLite + VFS propio sobre FAT
+├── esp32_sqlite/          official SQLite amalgamation + custom VFS over FAT
 │   ├── CMakeLists.txt
 │   ├── sqlite3.c
 │   ├── sqlite3.h
-│   └── sqlite_flash_vfs.c  VFS POSIX de SQLite para la partición FAT
-└── esp32_ssh/             cliente SSH mínimo para el túnel inverso de Pinggy
+│   └── sqlite_flash_vfs.c  SQLite POSIX VFS for the FAT partition
+└── esp32_ssh/             minimal SSH client for the Pinggy reverse tunnel
     ├── CMakeLists.txt
     ├── include/
-    │   └── ssh_client.h    configuración y punto de entrada del cliente
-    ├── ssh_client.cpp      autenticación, reenvío de puertos y proxy TCP
+    │   └── ssh_client.h    client configuration and entry point
+    ├── ssh_client.cpp      authentication, port forwarding and TCP proxy
     ├── ssh_crypto.h        PSA Crypto: ECDH, RSA, AES-CTR, HMAC-SHA256
     ├── ssh_crypto.cpp
-    ├── ssh_transport.h     framing del paquete SSH y gestión de canales
+    ├── ssh_transport.h     SSH packet framing and channel management
     ├── ssh_transport.cpp
-    └── ssh_kex.cpp         intercambio de claves y verificación de la firma
+    └── ssh_kex.cpp         key exchange and signature verification
 
 scripts/
-├── load_env.py             carga .env y genera los cabeceros incrustados
-├── minify_assets.py        minifica HTML, CSS y JavaScript
-├── publish_assets.py       publica los recursos minificados en el dispositivo
-├── check_assets.py         validación estática de los recursos
-└── check_files_panel.js    pruebas funcionales contra un DOM simulado
+├── load_env.py             loads .env and generates the embedded headers
+├── minify_assets.py        minifies HTML, CSS and JavaScript
+├── publish_assets.py       publishes the minified assets to the device
+├── check_assets.py         static validation of the assets
+└── check_files_panel.js    functional tests against a simulated DOM
 
 docs/
 └── MODULE_SYSTEM.md
 ```
 
-Los servicios están separados para poder evolucionar la interfaz sin acoplar la lógica de métricas, Wi-Fi, módulos o almacenamiento al servidor HTTP.
+The services are separated so the interface can evolve without coupling the metrics, Wi-Fi, modules or storage logic to the HTTP server.
 
-Convenciones del proyecto: los **cabeceros** usan extensión `.h` y las **fuentes** `.cpp`. Los ficheros generados por `scripts/load_env.py` (`app_config_generated.h` y `embedded_assets.h`) siguen la misma convención.
+Project conventions: **headers** use the `.h` extension and **sources** `.cpp`. The files generated by `scripts/load_env.py` (`app_config_generated.h` and `embedded_assets.h`) follow the same convention.
 
-## Notas de la versión actual
+## Notes on the current version
 
-- Los archivos se organizan en `/littlefs/www` con rutas relativas y carpetas; los recursos del sistema viven en `index.html`, `css/app.css`, `js/app.js` y `js/sweetalert2.all.min.js`.
-- **Se publica cualquier tipo de archivo**: no hay lista blanca de extensiones. El único límite es el tamaño (512 KB por archivo, `MAX_UPLOAD_BYTES`).
-- Se rechazan rutas con `..`, componentes ocultos, caracteres de control y nombres de archivo con caracteres no permitidos.
-- La base de datos **no** está en LittleFS: vive en la partición `db` (FAT con wear-levelling) y se monta en `/db`. LittleFS se queda con los archivos web.
-- El nombre del sitio sale de `SITE_NAME` (variable de entorno, con valor por defecto) y se aplica en el título de la pestaña, en la marca de la barra lateral y en la cabecera del terminal.
-- La carga de CPU es una estimación acumulada a partir del tiempo de la tarea idle de cada núcleo.
-- El primer arranque instala `index.html`, `css/app.css`, `js/app.js` y `js/sweetalert2.all.min.js` embebidos. El marcador `.defaults-installed` evita sobrescribir archivos personalizados al reiniciar y permite migrar la distribución plana anterior a la versión con carpetas.
-- Si se elimina `index.html`, `css/app.css`, `js/app.js` o `js/sweetalert2.all.min.js`, el servidor puede responder con la copia embebida equivalente. Como los archivos publicados en LittleFS tienen prioridad, hay que republicarlos después de cada cambio en `src/assets/`: `python3 scripts/publish_assets.py` los minifica y los sube.
-- Las carpetas del sistema (`css` y `js`) y los archivos que contienen no se pueden eliminar: la API responde `409 protected_file`.
-- La NVS usa tres espacios de nombres: `nvs` para las credenciales de Wi-Fi, `scheduler` para las tareas programadas y `modules` para el estado de los módulos.
-- Las expresiones cron se evaluan con la regla habitual: cuando el día del mes y el día de la semana están ambos restringidos, basta con que coincida uno de los dos.
-- La cola de ejecuciones manuales se atiende desde la tarea del programador, de modo que el servidor HTTP nunca queda bloqueado durante una petición externa.
-- El túnel remoto se configura **solo** en tiempo de compilación (`PINGGY_*` en `.env`). La interfaz únicamente informa del estado: no hay ningún control que parezca cambiarlo en caliente.
-- El túnel corre en su propia tarea de FreeRTOS (pila de 8 KB, la pila de PSA Crypto necesita más de 4 KB) y reconecta solo con espera progresiva (5 s, 10 s, 20 s, 40 s como máximo). El servidor HTTP nunca se bloquea por el túnel.
-- Bluetooth se configura **solo** en tiempo de compilación (`BLUETOOTH_ENABLED` y `BLUETOOTH_DEVICE_NAME` en `.env`). El panel informa del estado del enlace, pero no lo enciende ni lo apaga.
-- Las secciones integradas del panel (Cámaras IP y Bluetooth) **no** son paquetes: su interfaz vive en `index.html`, `app.css` y `app.js` y su descriptor está definido en C++ (`native_sections[]` en `src/modules/module_catalog.cpp`). No hay nada que sembrar en LittleFS: sus datos privados viven en `private/<id>/data/`, fuera de la raíz web.
-- La carpeta `modules/` está reservada a los paquetes que instala el usuario y está protegida para el gestor de archivos (los paquetes se borran desde el catálogo), pero cada módulo puede borrar sus propios datos con la acción `storage.delete`. La carpeta `private/` también está protegida (409 `protected_file`): sus datos son de las secciones del panel y se gestionan desde ellas.
-- LittleFS no admite que dos tareas lo usen a la vez: el servicio de almacenamiento serializa las operaciones con un mutex recursivo, porque ahora lo tocan el servidor HTTP, la terminal y el host BLE.
+- Files are organized under `/littlefs/www` with relative paths and folders; the system assets live in `index.html`, `css/app.css`, `js/app.js` and `js/sweetalert2.all.min.js`.
+- **Any file type is published**: there is no extension allowlist. The only limit is size (512 KB per file, `MAX_UPLOAD_BYTES`).
+- Paths with `..`, hidden components, control characters and file names with disallowed characters are rejected.
+- The database is **not** in LittleFS: it lives on the `db` partition (FAT with wear-levelling) and is mounted at `/db`. LittleFS keeps the web files.
+- The site name comes from `SITE_NAME` (environment variable, with a default value) and is applied to the tab title, the sidebar brand and the terminal header.
+- CPU load is a cumulative estimate based on the idle task time of each core.
+- The first boot installs the embedded `index.html`, `css/app.css`, `js/app.js` and `js/sweetalert2.all.min.js`. The `.defaults-installed` marker prevents overwriting customized files on reboot and allows migrating the previous flat layout to the folder-based one.
+- If `index.html`, `css/app.css`, `js/app.js` or `js/sweetalert2.all.min.js` are deleted, the server can answer with the equivalent embedded copy. Since files published to LittleFS take priority, they must be republished after every change in `src/assets/`: `python3 scripts/publish_assets.py` minifies and uploads them.
+- The system folders (`css` and `js`) and the files they contain cannot be deleted: the API answers `409 protected_file`.
+- NVS uses several namespaces: `nvs` for the Wi-Fi credentials, `scheduler` for the scheduled tasks, `modules` for the module state, `modcat` for the installed package catalog, `settings` for the interface language and `sec_cameras`/`sec_bluetooth` for the JSON documents of the panel sections.
+- Cron expressions are evaluated with the usual rule: when both day-of-month and day-of-week are restricted, matching either one is enough.
+- The queue of manual runs is served from the scheduler task, so the HTTP server is never blocked during an external request.
+- The remote tunnel is configured **only** at build time (`PINGGY_*` in `.env`). The interface only reports the state: there is no control that pretends to change it at runtime.
+- The tunnel runs on its own FreeRTOS task (8 KB stack; the PSA Crypto stack needs more than 4 KB) and reconnects on its own with progressive backoff (5 s, 10 s, 20 s, 40 s maximum). The HTTP server is never blocked by the tunnel.
+- Bluetooth is configured **only** at build time (`BLUETOOTH_ENABLED` and `BLUETOOTH_DEVICE_NAME` in `.env`). The panel reports the link state, but does not turn it on or off.
+- The built-in sections of the panel (IP cameras and Bluetooth) are **not** packages: their interface lives in `index.html`, `app.css` and `app.js` and their descriptor is defined in C++ (`native_sections[]` in `src/modules/module_catalog.cpp`). There is nothing to seed into LittleFS: their private data lives in `private/<id>/data/`, outside the web root.
+- The `modules/` folder is reserved for the packages the user installs and is protected for the file manager (packages are deleted from the catalog), but each module can delete its own data with the `storage.delete` action. The `private/` folder is protected too (409 `protected_file`): its data belongs to the panel sections and is managed from them.
+- LittleFS does not support two tasks using it at once: the storage service serializes operations with a recursive mutex, because now the HTTP server, the terminal and the BLE host touch it.
