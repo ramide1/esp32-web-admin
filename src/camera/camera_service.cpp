@@ -16,6 +16,7 @@
 #include <freertos/task.h>
 
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "mbedtls/base64.h"
@@ -710,26 +711,50 @@ std::string response_body(const std::string& response) {
 // Lee del socket RTSP sin perder datos: despues de PLAY el servidor
 // intercala las tramas RTP con las respuestas, asi que no se puede leer el
 // socket a trozos como se hace con una peticion HTTP.
+//
+// El buffer es de capacidad fija y se reserva de una vez al empezar. Antes
+// era un std::string que crecia: al terminar de capturar el IDR el heap
+// quedaba agotado y el crecimiento por duplicacion abortaba el proceso
+// (ESP-IDF compila sin excepciones) al leer la respuesta del TEARDOWN.
 class SocketReader {
 public:
     explicit SocketReader(int fd) : fd_(fd) {}
+    ~SocketReader() { heap_caps_free(buffer_); }
+    SocketReader(const SocketReader&) = delete;
+    SocketReader& operator=(const SocketReader&) = delete;
+
+    // Reserva el buffer. Devuelve false si no hay memoria: la captura se
+    // abandona con un error en vez de arriesgar un abort.
+    bool begin(std::size_t capacity = maximum_rtsp_response) {
+        buffer_ = static_cast<char*>(heap_caps_malloc(capacity, MALLOC_CAP_8BIT));
+        capacity_ = buffer_ != nullptr ? capacity : 0;
+        return buffer_ != nullptr;
+    }
 
     // Fija el tiempo maximo que se espera a leer del socket.
     void set_deadline(std::uint32_t timeout_ms) {
         deadline_us_ = esp_timer_get_time() + static_cast<std::int64_t>(timeout_ms) * 1000;
     }
 
+    // Descarta lo que quede sin leer (restos del stream tras el fotograma).
+    void reset() {
+        position_ = 0;
+        end_ = 0;
+    }
+
     // Lee una linea terminada en "\r\n".
     bool read_line(std::string& line) {
         while (true) {
-            const std::size_t end = buffer_.find("\r\n", position_);
-            if (end != std::string::npos) {
-                line = buffer_.substr(position_, end - position_);
-                position_ = end + 2;
-                compact();
-                return true;
+            const char* begin = buffer_ + position_;
+            const char* finish = buffer_ + end_;
+            for (const char* cursor = begin; cursor + 1 < finish; ++cursor) {
+                if (cursor[0] == '\r' && cursor[1] == '\n') {
+                    line.assign(begin, static_cast<std::size_t>(cursor - begin));
+                    position_ = static_cast<std::size_t>(cursor - buffer_) + 2;
+                    return true;
+                }
             }
-            if (buffer_.size() - position_ > maximum_rtsp_response) {
+            if (available() > maximum_rtsp_response) {
                 return false;
             }
             if (!fill()) {
@@ -740,36 +765,50 @@ public:
 
     // Lee un numero exacto de bytes.
     bool read_bytes(std::size_t size, std::string& data) {
-        while (buffer_.size() - position_ < size) {
+        if (size > capacity_) {
+            return false;
+        }
+        while (available() < size) {
             if (!fill()) {
                 return false;
             }
         }
-        data = buffer_.substr(position_, size);
+        data.assign(buffer_ + position_, size);
         position_ += size;
-        compact();
         return true;
     }
 
+    // Lee un byte sin reservar memoria: la captura H.264 pasa por aqui
+    // decenas de miles de veces y cada "std::string" seria una asignacion en
+    // el heap.
     bool read_byte(char& value) {
-        // Lee un byte sin reservar memoria: la captura H.264 pasa por aqui
-        // decenas de miles de veces y cada "std::string" seria una
-        // asignacion en el heap.
-        while (buffer_.size() - position_ < 1) {
+        while (available() < 1) {
             if (!fill()) {
                 return false;
             }
         }
-        value = buffer_[position_];
-        position_ += 1;
-        compact();
+        value = buffer_[position_++];
         return true;
     }
 
     int fd() const { return fd_; }
 
 private:
+    std::size_t available() const { return end_ - position_; }
+
     bool fill() {
+        // Lo ya consumido se descarta: el buffer no crece.
+        if (position_ > 0) {
+            if (end_ > position_) {
+                std::memmove(buffer_, buffer_ + position_, end_ - position_);
+            }
+            end_ -= position_;
+            position_ = 0;
+        }
+        if (end_ == capacity_) {
+            return false;
+        }
+
         std::uint32_t wait_ms = 1000;
         if (deadline_us_ > 0) {
             const std::int64_t remaining = deadline_us_ - esp_timer_get_time();
@@ -789,26 +828,19 @@ private:
             return false;
         }
 
-        char chunk[1024];
-        const ssize_t received = recv(fd_, chunk, sizeof(chunk), 0);
+        const ssize_t received = recv(fd_, buffer_ + end_, capacity_ - end_, 0);
         if (received <= 0) {
             return false;
         }
-        buffer_.append(chunk, static_cast<std::size_t>(received));
+        end_ += static_cast<std::size_t>(received);
         return true;
     }
 
-    void compact() {
-        if (position_ < 4096) {
-            return;
-        }
-        buffer_.erase(0, position_);
-        position_ = 0;
-    }
-
     int fd_;
-    std::string buffer_;
+    char* buffer_{nullptr};
+    std::size_t capacity_{0};
     std::size_t position_{0};
+    std::size_t end_{0};
     std::int64_t deadline_us_{0};
 };
 
@@ -1391,6 +1423,11 @@ esp_err_t CameraService::capture_keyframe(const std::string& url, const std::str
     }
 
     SocketReader reader(fd);
+    if (!reader.begin()) {
+        ESP_LOGW(tag, "No memory for the RTSP buffer");
+        close(fd);
+        return ESP_ERR_NO_MEM;
+    }
     std::string response;
     int status = 0;
     int cseq = 1;
@@ -1671,22 +1708,27 @@ esp_err_t CameraService::capture_keyframe(const std::string& url, const std::str
         return ESP_ERR_TIMEOUT;
     }
 
-    // TEARDOWN: se cierra la sesion de la camara (best effort).
-    reader.set_deadline(500);
-    rtsp_exchange(reader, "TEARDOWN", url, user, password, "Session: " + session + "\r\n",
-                  response, status, cseq);
-
+    // El fichero se publica antes del TEARDOWN: cerrar el fichero libera los
+    // buffers de LittleFS que luego hacen falta para leer la respuesta RTSP.
     esp_err_t commit_result = ESP_OK;
     {
         const auto storage_guard = storage_.lock();
         commit_result = upload.commit();
         upload = TemporaryUpload{};
     }
-    close(fd);
     if (commit_result != ESP_OK) {
         ESP_LOGW(tag, "Unable to publish the capture %s", path.c_str());
+        close(fd);
         return ESP_FAIL;
     }
+
+    // TEARDOWN: se cierra la sesion de la camara (best effort). Los restos
+    // del stream se descartan antes: solo interesa la respuesta.
+    reader.reset();
+    reader.set_deadline(500);
+    rtsp_exchange(reader, "TEARDOWN", url, user, password, "Session: " + session + "\r\n",
+                  response, status, cseq);
+    close(fd);
 
     capture.path = path;
     capture.bytes = written;

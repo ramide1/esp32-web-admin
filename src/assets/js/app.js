@@ -377,6 +377,7 @@
       theme_light: "Usar tema claro",
       theme_dark: "Usar tema oscuro",
       request_failed: "La petición falló ({status})",
+      incomplete_response: "El dispositivo cortó la respuesta; reinténtalo",
       token_required: "Introduce el token de acceso en Configuración",
       no_address: "Sin dirección",
       active_for: "Activo {uptime}",
@@ -959,6 +960,7 @@
       theme_light: "Use light theme",
       theme_dark: "Use dark theme",
       request_failed: "The request failed ({status})",
+      incomplete_response: "The device cut the response; try again",
       token_required: "Enter the access token in Settings",
       no_address: "No address",
       active_for: "Up {uptime}",
@@ -1541,6 +1543,7 @@
       theme_light: "Usar tema claro",
       theme_dark: "Usar tema escuro",
       request_failed: "O pedido falhou ({status})",
+      incomplete_response: "O dispositivo cortou a resposta; tenta de novo",
       token_required: "Introduza o token de acesso em Configuração",
       no_address: "Sem endereço",
       active_for: "Ativo {uptime}",
@@ -4374,7 +4377,15 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, params }),
     });
-    return payload?.result ?? {};
+    // Una respuesta sin cuerpo (conexion cortada a mitad) llega como null:
+    // antes se convertia en "{}" y el panel decia "respondio 0" ocultando el
+    // motivo real.
+    if (!payload) {
+      const error = new Error(t("incomplete_response"));
+      error.code = "incomplete_response";
+      throw error;
+    }
+    return payload.result ?? {};
   }
 
   // Descarga un fichero de los datos privados de una seccion y lo devuelve

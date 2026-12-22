@@ -1435,6 +1435,10 @@ InvokeResult ModuleRuntime::invoke_camera(const InstalledModule& module, const s
             return failure(InvokeStatus::Failed, "capture_too_large",
                            "El fotograma es demasiado grande");
         }
+        if (result == ESP_ERR_NO_MEM) {
+            return failure(InvokeStatus::Failed, "no_memory",
+                           "No hay memoria libre para capturar el fotograma");
+        }
         if (result != ESP_OK) {
             return failure(InvokeStatus::Failed, "camera_error",
                            "No se pudo capturar el fotograma de la cámara");
