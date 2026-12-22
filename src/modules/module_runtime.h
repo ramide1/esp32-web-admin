@@ -11,7 +11,6 @@
 #include "modules/module_service.h"
 #include "modules/section_store.h"
 #include "scheduler/scheduler_service.h"
-#include "scripting/quickjs_service.h"
 #include "storage/filesystem_service.h"
 #include "system/system_metrics.h"
 
@@ -51,7 +50,7 @@ public:
     ModuleRuntime(ModuleCatalog& catalog, ModuleService& modules, FileSystemService& storage,
                   SystemMetrics& metrics, scheduler::SchedulerService& scheduler,
                   bluetooth::BluetoothService& bluetooth, camera::CameraService& camera,
-                  SectionStore& sections, scripting::QuickJsService& scripting);
+                  SectionStore& sections);
 
     ModuleRuntime(const ModuleRuntime&) = delete;
     ModuleRuntime& operator=(const ModuleRuntime&) = delete;
@@ -84,10 +83,6 @@ private:
                                   const cJSON* params);
     InvokeResult invoke_camera(const InstalledModule& module, const std::string& action,
                                 const cJSON* params);
-    // Ejecuta un script del modulo con QuickJS. El script solo puede pedir las
-    // acciones que el modulo ya podria hacer por si mismo: cada llamada del
-    // puente vuelve a pasar por invoke(), con sus permisos.
-    InvokeResult invoke_script(const InstalledModule& module, const cJSON* params);
 
     ModuleCatalog& catalog_;
     // Registro de modulos del panel: guarda el estado de las secciones.
@@ -100,7 +95,6 @@ private:
     // Documentos de las secciones del panel (cameras, bluetooth), guardados
     // en NVS.
     SectionStore& sections_;
-    scripting::QuickJsService& scripting_;
 };
 
 }  // namespace esp_admin::modules

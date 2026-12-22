@@ -8,9 +8,7 @@ medidos en el hardware validado y las fases propuestas.
 > Estado: **implementado** en sus dos primeras fases. El firmware ya tiene un
 > backend de módulos instalables (catálogo, runtime con permisos, API e
 > instalador) y dos secciones integradas en el panel: **Cámaras IP** y
-> **Bluetooth**. El runtime de scripts con QuickJS está integrado y se activa
-> con `QUICKJS_ENABLED`; en la placa validada (sin PSRAM) no se activa porque
-> no cabe en RAM (ver 4.3).
+> **Bluetooth**. No hay ningún runtime de terceros (QuickJS, WAMR) integrado.
 
 ## 1. Estado actual
 
@@ -212,18 +210,7 @@ Diferencias entre runtimes:
 
 - **QuickJS**: más pequeño y con integración sencilla (`esp_http_client` como
   API C). Su límite de memoria por contexto y el `interrupt handler` permiten
-  acotar CPU. **Integrado** (`components/quickjs/` + `QuickJsService`, acción
-  `script.run` del runtime de módulos, que expone `module.call` con las mismas
-  comprobaciones de permisos). Medido en el hardware validado:
-  - Flash: ~422 KB (el firmware pasa de 2,15 MB a 2,57 MB, el 98 % de
-    `factory`). Cabe, pero consume casi todo el margen.
-  - RAM: **149 KB** solo para crear el contexto (medido con
-    `JS_ComputeMemoryUsage`, 32 y 64 bits), con 52 KB libres en la placa. Por
-    eso `QUICKJS_ENABLED` está desactivado por defecto: hace falta una placa
-    con más RAM (PSRAM) para ejecutar scripts en el dispositivo. Con la
-    bandera apagada el enlazador descarta el motor y no cuesta flash.
-  - El límite duro es la RAM, no la flash: un intérprete o un WASM más
-    pequeño tampoco resolvería el contexto base de QuickJS.
+  acotar CPU. Ideal para el primer runtime de scripts.
 - **WAMR**: formato WASM interoperable, WASI para sistema de archivos limitado
   y `fuel`/timeouts para cotas de ejecución. Es la opción con mejor
   perspectiva a largo plazo y con menor coste de mantenimiento del sandbox,

@@ -12,7 +12,6 @@ idf_component_register(
         "network/wifi_service.cpp"
         "scheduler/cron_expression.cpp"
         "scheduler/scheduler_service.cpp"
-        "scripting/quickjs_service.cpp"
         "settings/settings_service.cpp"
         "storage/filesystem_service.cpp"
         "system/system_metrics.cpp"
@@ -44,5 +43,4 @@ idf_component_register(
         spi_flash
         wear_levelling
         espressif__cjson
-        quickjs
 )

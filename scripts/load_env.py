@@ -53,7 +53,6 @@ DEFAULTS = {
     "PINGGY_BASIC_USER": "",
     "PINGGY_BASIC_PASSWORD": "",
     "PINGGY_HOST_KEY_FINGERPRINT": "",
-    "QUICKJS_ENABLED": "false",
 }
 
 MAX_WIFI_SSID_BYTES = 32
@@ -232,11 +231,6 @@ def load_configuration() -> dict[str, str]:
         if not fingerprint:
             raise ValueError("PINGGY_ENABLED requires PINGGY_HOST_KEY_FINGERPRINT")
 
-    # Runtime de scripts (QuickJS): necesita unos 150 KB de heap libre para
-    # crear el contexto, asi que solo se activa en placas con RAM de sobra.
-    quickjs_enabled = parse_boolean(values, "QUICKJS_ENABLED")
-    values["QUICKJS_ENABLED"] = "true" if quickjs_enabled else "false"
-
     # Nombre del panel: se muestra en el titulo, en la marca y en la terminal.
     site_name = " ".join(values["SITE_NAME"].split())
     if not site_name:
@@ -298,7 +292,6 @@ def render_header(values: dict[str, str]) -> str:
 // Bluetooth Low Energy: 1 si el firmware incluye el servicio BLE. Es una
 // macro (y no una constante) para poder eliminar el servicio del binario.
 #define BLUETOOTH_ENABLED {1 if values['BLUETOOTH_ENABLED'] == 'true' else 0}
-#define QUICKJS_ENABLED {1 if values['QUICKJS_ENABLED'] == 'true' else 0}
 
 namespace esp_admin::config {{
 
@@ -309,7 +302,6 @@ inline constexpr char site_name[] = "{cpp_escape(values['SITE_NAME'])}";
 inline constexpr bool bluetooth_enabled = {values['BLUETOOTH_ENABLED']};
 inline constexpr char bluetooth_device_name[] = "{cpp_escape(values['BLUETOOTH_DEVICE_NAME'])}";
 inline constexpr bool pinggy_enabled = {values['PINGGY_ENABLED']};
-inline constexpr bool quickjs_enabled = {values['QUICKJS_ENABLED']};
 inline constexpr char pinggy_host[] = "{cpp_escape(values['PINGGY_HOST'])}";
 inline constexpr char pinggy_ssh_user[] = "{cpp_escape(values['PINGGY_SSH_USER'])}";
 inline constexpr char pinggy_ssh_password[] = "{cpp_escape(values['PINGGY_SSH_PASSWORD'])}";
