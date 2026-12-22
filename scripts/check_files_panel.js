@@ -1348,6 +1348,8 @@ check(
   previewVideo?.src === "blob:vista-previa",
   `(${previewVideo?.src})`,
 );
+// El panel espera a que el vídeo cargue: se simula el evento del navegador.
+previewVideo?.dispatchEvent(new window.Event("loadeddata"));
 const mp4Blob = createdBlobs.at(-1);
 check("el MP4 se genera como blob", Boolean(mp4Blob) && mp4Blob.size > 0, `(${mp4Blob?.size} bytes)`);
 if (mp4Blob && typeof mp4Blob.arrayBuffer === "function") {
@@ -1605,6 +1607,36 @@ check(
   "el campo vuelve a mostrar las horas",
   timezoneOffset.value === "-5.5",
   `(${timezoneOffset.value})`,
+);
+
+console.log("Token de administración exigido");
+// Firmware con ADMIN_TOKEN: sin token guardado no se llama a la API
+// protegida (el navegador anotaría cada 401 en la consola).
+authenticationRequired = true;
+tokenInput.value = "";
+tokenInput.disabled = false;
+document.querySelector("#save-token").disabled = false;
+// Primer ciclo de salud para que el panel sepa que el firmware exige token.
+document.querySelector("#save-token").dispatchEvent(new window.Event("click", { bubbles: true }));
+await wait(250);
+const callsBeforeGuardedLoad = calls.length;
+document.querySelector("#refresh-modules").dispatchEvent(new window.Event("click", { bubbles: true }));
+await wait(150);
+const guardedCalls = calls
+  .slice(callsBeforeGuardedLoad)
+  .filter((call) => !String(call.url).startsWith("/api/health"));
+check(
+  "sin token no se pide la API protegida",
+  guardedCalls.length === 0,
+  `(${guardedCalls.length} peticiones)`,
+);
+const callsBeforeTokenSave = calls.length;
+tokenInput.value = "token-de-prueba";
+document.querySelector("#save-token").dispatchEvent(new window.Event("click", { bubbles: true }));
+await wait(250);
+check(
+  "al guardar el token se recarga el panel",
+  calls.slice(callsBeforeTokenSave).some((call) => call.url === "/api/modules"),
 );
 
 if (failures.length > 0) {

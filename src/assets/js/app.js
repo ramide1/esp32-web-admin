@@ -2372,6 +2372,18 @@
   }
 
   async function requestJson(path, options = {}) {
+    // Las unicas rutas publicas son el estado del aparato y el idioma. Si el
+    // firmware exige token y no hay ninguno guardado, no se llama al resto de
+    // la API: responderia 401 y el navegador lo anotaria en la consola.
+    if (state.authenticationRequired && !state.token) {
+      const publicPath = String(path).split("?")[0];
+      if (publicPath !== "/api/health" && publicPath !== "/api/settings/locale") {
+        const error = new Error(t("token_required"));
+        error.status = 401;
+        error.code = "unauthorized";
+        throw error;
+      }
+    }
     const headers = {
       ...authorizationHeaders(),
       ...(options.headers || {}),
@@ -2385,6 +2397,13 @@
     }
 
     if (!response.ok) {
+      // Un 401 con token guardado significa que ya no vale: se descarta para
+      // no seguir enviandolo en cada peticion (el aviso volvera a pedirlo).
+      if (response.status === 401 && state.token) {
+        state.token = "";
+        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        if (elements.tokenInput) elements.tokenInput.value = "";
+      }
       const message = payload?.message || t("request_failed", { status: response.status });
       const error = new Error(message);
       error.status = response.status;
@@ -4350,14 +4369,6 @@
       error.code = "module_disabled";
       throw error;
     }
-    // Sin token tampoco: el firmware responde 401 y cada sondeo dejaría un
-    // error en la consola del navegador.
-    if (state.authenticationRequired && !state.token) {
-      const error = new Error(t("token_required"));
-      error.status = 401;
-      error.code = "unauthorized";
-      throw error;
-    }
     const payload = await requestJson(`/api/modules/${encodeURIComponent(moduleId)}/invoke`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -5409,6 +5420,21 @@
       video.muted = true;
       video.playsInline = true;
       video.src = source;
+      // Se espera a que el navegador cargue el fotograma: si el MP4 no se
+      // puede decodificar, el evento "error" lo dice en vez de dejar el
+      // recuadro en blanco en silencio.
+      const loaded = new Promise((resolve, reject) => {
+        video.addEventListener("loadeddata", resolve, { once: true });
+        video.addEventListener(
+          "error",
+          () => reject(new Error(t("cameras_error_preview_decode"))),
+          { once: true },
+        );
+        window.setTimeout(
+          () => reject(new Error(t("cameras_error_preview_decode"))),
+          5000,
+        );
+      });
       frame.replaceChildren(video);
       try {
         await video.play();
@@ -5416,6 +5442,7 @@
         // La politica de reproduccion automatica puede rechazar play(), pero
         // el fotograma ya esta cargado y se queda visible.
       }
+      await loaded;
       return true;
     }
 
@@ -7649,13 +7676,17 @@
       sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     }
     showToast(state.token ? t("token_saved") : t("token_removed"), "success");
-    refreshAll({
-      includeFiles: state.activeModule === "files",
-      includeSchedules: state.activeModule === "cron",
-    }).catch((error) => showRequestError(error, t("panel_update_failed")));
-    if (state.activeModule === "settings") {
-      loadModules().catch((error) => showRequestError(error, t("modules_read_failed")));
-    }
+    // Con el token nuevo se recarga lo que antes no se pudo pedir (si el
+    // arranque no tenia token, el menu de modulos se quedo vacio).
+    loadModules()
+      .then(() =>
+        refreshAll({
+          includeFiles: state.activeModule === "files",
+          includeSchedules: state.activeModule === "cron",
+        }),
+      )
+      .then(() => loadModuleData(state.activeModule))
+      .catch((error) => showRequestError(error, t("panel_update_failed")));
   }
 
   async function saveTimezone(event) {
@@ -7897,7 +7928,14 @@
   loadLocale().catch(() => {});
   loadSiteName().catch(() => {});
 
-  loadModules()
+  // Primero el estado del aparato: /api/health publica si la API exige token,
+  // y así el arranque no pide /api/modules cuando ya se sabe que daría 401.
+  refreshAll({ includeMetrics: false })
+    .catch((error) => {
+      renderDeviceOffline("connection_error");
+      showRequestError(error, t("contact_failed"));
+    })
+    .then(() => loadModules())
     .then(() => loadInstalledModules().catch(() => {}))
     .then(() => {
       // El catalogo ya esta cargado: la direccion puede apuntar a un modulo
@@ -7915,23 +7953,33 @@
     })
     .catch((error) => showRequestError(error, t("modules_status_failed")));
 
-  refreshAll({ includeMetrics: false }).catch((error) => {
-    renderDeviceOffline("connection_error");
-    showRequestError(error, t("contact_failed"));
-  });
-
+  // Sondeo periodico del estado. En un ESP32 cada peticion cuesta heap y
+  // CPU, asi que se espacia a 15 s, se pausa con la pestana en segundo plano
+  // y las metricas solo se piden si su seccion esta a la vista.
+  const POLL_INTERVAL_MS = 15000;
   window.setInterval(() => {
+    if (document.hidden) return;
     loadHealth().catch(() => {
       renderDeviceOffline("no_response_short");
     });
-    // Las metricas son de la API protegida: sin token solo se acumularian
-    // errores 401 en la consola cada 5 s.
-    if (isModuleEnabled("metrics") && (!state.authenticationRequired || state.token)) {
+    if (state.activeModule === "metrics" && isModuleEnabled("metrics") &&
+        (!state.authenticationRequired || state.token)) {
       loadMetrics().catch(() => {});
     }
-  }, 5000);
+  }, POLL_INTERVAL_MS);
+
+  // Al volver a la pestana se actualiza en el acto en vez de esperar al
+  // siguiente ciclo.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    loadHealth().catch(() => {});
+    if (state.activeModule === "metrics" && isModuleEnabled("metrics")) {
+      loadMetrics().catch(() => {});
+    }
+  });
 
   window.setInterval(() => {
+    if (document.hidden) return;
     if (state.activeModule === "cron" && isModuleEnabled("cron")) {
       loadSchedules().catch(() => {});
     }
