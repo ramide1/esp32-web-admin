@@ -37,7 +37,10 @@ constexpr NativeSection native_sections[] = {
      "2.0.0",
      "Descubre cámaras ONVIF, consulta sus perfiles y instantáneas, mueve el PTZ y sondea streams RTSP.",
      ModulePermissions{.storage = true, .http = true, .camera = true},
-     262144,
+     // Las instantaneas de una camara IP superan con facilidad los 256 KiB y
+     // se vuelcan a flash (nunca se guardan enteras en RAM), asi que el limite
+     // de respuesta puede ser generoso.
+     524288,
      393216},
     {"bluetooth",
      "Bluetooth",

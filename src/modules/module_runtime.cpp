@@ -425,8 +425,22 @@ InvokeResult ModuleRuntime::invoke_storage(const InstalledModule& module, const 
     const bool builtin = ModuleCatalog::is_builtin(module.id);
 
     if (action == "storage.list") {
+        // La ruta es opcional: sin ella se lista la raiz del directorio
+        // privado del modulo (donde viven sus documentos).
+        std::string target = directory;
+        const std::optional<std::string> relative = json_string(params, "path");
+        if (relative.has_value() && !relative->empty()) {
+            const std::optional<std::string> full =
+                ModuleCatalog::resolve_data_path(module.id, *relative);
+            if (!full.has_value()) {
+                return failure(InvokeStatus::InvalidParameters, "invalid_path",
+                               "La ruta no es válida o sale del directorio del módulo");
+            }
+            target = *full;
+        }
+
         std::vector<FileInfo> entries;
-        const esp_err_t result = storage_.list_directory(directory, entries);
+        const esp_err_t result = storage_.list_directory(target, entries);
         if (result != ESP_OK && result != ESP_ERR_NOT_FOUND) {
             return failure(InvokeStatus::Failed, "storage_error",
                            "No se pudo listar el almacenamiento del módulo");
@@ -434,7 +448,8 @@ InvokeResult ModuleRuntime::invoke_storage(const InstalledModule& module, const 
 
         JsonPointer root(cJSON_CreateObject(), &cJSON_Delete);
         cJSON* array = cJSON_AddArrayToObject(root.get(), "files");
-        if (builtin) {
+        // Los documentos de la seccion viven en la raiz de su almacenamiento.
+        if (builtin && target == directory) {
             for (const SectionStore::Document& document : sections_.documents(module.id)) {
                 cJSON* item = cJSON_CreateObject();
                 cJSON_AddStringToObject(item, "name", document.name.c_str());
@@ -448,7 +463,8 @@ InvokeResult ModuleRuntime::invoke_storage(const InstalledModule& module, const 
         for (const FileInfo& entry : entries) {
             // Los documentos JSON ya estan en NVS: la copia antigua de
             // LittleFS no se lista.
-            if (builtin && !entry.directory && SectionStore::is_document_name(entry.name)) {
+            if (builtin && target == directory && !entry.directory &&
+                SectionStore::is_document_name(entry.name)) {
                 continue;
             }
             cJSON* item = cJSON_CreateObject();
@@ -846,8 +862,11 @@ InvokeResult ModuleRuntime::invoke_http(const InstalledModule& module, const std
     if (open_result != ESP_OK) {
         ESP_LOGW(tag, "Module %s: cannot send the request to %s: %s", module.id.c_str(),
                  url->c_str(), esp_err_to_name(open_result));
+        // El nombre del error de ESP-IDF distingue un host inalcanzable
+        // (ESP_ERR_HTTP_CONNECT) de un fallo de memoria o de TLS.
         return failure(InvokeStatus::Failed, "http_error",
-                       "No se pudo completar la petición HTTP");
+                       std::string("No se pudo completar la petición HTTP (") +
+                           esp_err_to_name(open_result) + ")");
     }
 
     if (body_length > 0) {
@@ -869,8 +888,10 @@ InvokeResult ModuleRuntime::invoke_http(const InstalledModule& module, const std
     if (header_result < 0) {
         ESP_LOGW(tag, "Module %s: no response headers from %s", module.id.c_str(),
                  url->c_str());
-        return failure(InvokeStatus::Failed, "http_error",
-                       "No se pudo completar la petición HTTP");
+        return failure(
+            InvokeStatus::Failed, "http_error",
+            std::string("No se pudo completar la petición HTTP (") +
+                esp_err_to_name(static_cast<esp_err_t>(header_result)) + ")");
     }
 
     const int status_code = esp_http_client_get_status_code(client);
@@ -914,6 +935,16 @@ InvokeResult ModuleRuntime::invoke_http(const InstalledModule& module, const std
                                "No se pudo guardar la respuesta");
             }
         }
+    }
+
+    if (truncated && save_path.has_value()) {
+        // Una respuesta cortada dejaria un fichero corrupto (una imagen a
+        // medias) en la flash: se descarta y se informa igual que cuando el
+        // limite ya viene en la cabecera.
+        const auto storage_guard = storage_.lock();
+        upload = TemporaryUpload{};
+        return failure(InvokeStatus::Failed, "response_too_large",
+                       "La respuesta supera el límite del manifiesto");
     }
 
     // Una respuesta de error o vacia no se guarda: el modulo ve el estado y

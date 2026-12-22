@@ -721,6 +721,7 @@
       cameras_error_preview_failed: "No se pudo capturar el fotograma",
       cameras_error_preview_decode: "El navegador no puede decodificar el fotograma H.264",
       cameras_preview_unsupported: "Este navegador no admite la vista previa H.264",
+      cameras_preview_insecure: "La vista previa H.264 necesita HTTPS: ábrela por el túnel o desde localhost.",
       cameras_remove_action: "Eliminar",
       cameras_ptz_action: "PTZ",
       cameras_ptz_title: "Mover la cámara",
@@ -1302,6 +1303,7 @@
       cameras_error_preview_failed: "The frame could not be captured",
       cameras_error_preview_decode: "The browser cannot decode the H.264 frame",
       cameras_preview_unsupported: "This browser does not support the H.264 preview",
+      cameras_preview_insecure: "The H.264 preview needs HTTPS: open it through the tunnel or from localhost.",
       cameras_remove_action: "Remove",
       cameras_ptz_action: "PTZ",
       cameras_ptz_title: "Move the camera",
@@ -1883,6 +1885,7 @@
       cameras_error_preview_failed: "Não foi possível capturar o fotograma",
       cameras_error_preview_decode: "O navegador não consegue descodificar o fotograma H.264",
       cameras_preview_unsupported: "Este navegador não suporta a pré-visualização H.264",
+      cameras_preview_insecure: "A pré-visualização H.264 precisa de HTTPS: abre-a pelo túnel ou a partir de localhost.",
       cameras_remove_action: "Remover",
       cameras_ptz_action: "PTZ",
       cameras_ptz_title: "Mover a câmara",
@@ -4607,8 +4610,11 @@
         if (!result?.content) return [];
         const parsed = JSON.parse(result.content);
         return Array.isArray(parsed) ? parsed : [];
-      } catch (_error) {
-        return [];
+      } catch (error) {
+        // Todavia no hay lista guardada: se empieza con una vacia. Cualquier
+        // otro fallo se propaga para no pisar la lista existente al guardar.
+        if (error?.code === "not_found") return [];
+        throw error;
       }
     }
 
@@ -4971,9 +4977,34 @@
       return `Basic ${btoa(binary)}`;
     }
 
+    // Las instantaneas guardadas no se gestionan desde el panel: se conserva
+    // solo la ultima de cada camara. Si no, la flash se llena sin que el
+    // usuario lo vea y las escrituras empiezan a fallar.
+    async function pruneSnapshots(slug) {
+      try {
+        const result = await invokeNative(MODULE_ID, "storage.list", {
+          path: SNAPSHOT_FOLDER,
+        });
+        const files = Array.isArray(result?.files) ? result.files : [];
+        for (const file of files) {
+          if (!file || file.directory) continue;
+          const name = String(file.name || "");
+          if (!name.startsWith(`${slug}-`) || !name.endsWith(".jpg")) continue;
+          await invokeNative(MODULE_ID, "storage.delete", {
+            path: `${SNAPSHOT_FOLDER}/${name}`,
+          }).catch(() => {});
+        }
+      } catch (_error) {
+        // Sin listado no se borra nada: el firmware avisara si no hay espacio.
+      }
+    }
+
     // El firmware guarda la respuesta en el almacenamiento privado de la
     // seccion. Si la camara responde con un error, no hay imagen que mostrar.
     async function downloadImage(camera, uri, fileName) {
+      // El nombre es "<slug>-<marca de tiempo>.jpg": se borran las copias
+      // anteriores de la misma camara antes de guardar la nueva.
+      await pruneSnapshots(fileName.replace(/-\d+\.jpg$/, ""));
       const header = basicHeader(camera);
       const result = await invokeNative(MODULE_ID, "http.request", {
         url: uri,
@@ -5178,10 +5209,21 @@
       return `avc1.${hex(sps[1])}${hex(sps[2])}${hex(sps[3])}`;
     }
 
+    // Motivo por el que la vista previa no puede funcionar en este navegador
+    // (cadena vacia si puede). WebCodecs solo se expone en contextos seguros:
+    // por la IP de la LAN (HTTP) el navegador no define VideoDecoder, y el
+    // motivo real es que falta HTTPS, no que el navegador no lo admita.
+    function previewUnavailableReason() {
+      if (typeof VideoDecoder !== "undefined") return "";
+      if (!window.isSecureContext) return t("cameras_preview_insecure");
+      return t("cameras_preview_unsupported");
+    }
+
     // Pinta el fotograma decodificado en el recuadro de la camara.
     async function showPreview(frame, bytes, info) {
-      if (typeof VideoDecoder === "undefined") {
-        throw new Error(t("cameras_preview_unsupported"));
+      const unavailable = previewUnavailableReason();
+      if (unavailable) {
+        throw new Error(unavailable);
       }
       const units = splitAnnexB(bytes);
       // El fichero puede traer los conjuntos de parametros del SDP y los del
@@ -5590,8 +5632,18 @@
         actions.append(
           actionButton(t("cameras_preview_action"), async (event) => {
             const button = event.currentTarget;
+            // La comprobacion va antes de capturar: si el navegador no puede
+            // decodificar H.264, el ESP32 no debe gastar 2-4 s y un fichero
+            // en flash para nada.
+            const unavailable = previewUnavailableReason();
+            if (unavailable) {
+              showFrameError(frame, unavailable);
+              setStatus(unavailable, "error");
+              return;
+            }
             button.disabled = true;
             setStatus(t("cameras_status_preview", { name: camera.name }));
+            let capturePath = "";
             try {
               const uri = await resolveStreamUri(camera);
               const result = await invokeNative(MODULE_ID, "camera.capture", {
@@ -5601,11 +5653,9 @@
                 name: slugify(camera.name || camera.url),
               });
               if (!result?.path) throw new Error(t("cameras_error_preview_failed"));
+              capturePath = result.path;
               const bytes = await fetchNativeBytes(result.path);
               await showPreview(frame, bytes, result);
-              // El fotograma ya esta en el navegador: se borra de la flash
-              // para no ocupar espacio entre previsualizaciones.
-              deleteNativeCapture(result.path);
               setStatus(
                 t("cameras_status_preview_done", {
                   name: camera.name,
@@ -5617,6 +5667,9 @@
               showFrameError(frame, error?.message);
               setStatus(error?.message || t("cameras_error_preview_failed"), "error");
             } finally {
+              // El fotograma ya esta (o no) en el navegador: la captura se
+              // borra siempre para no ocupar espacio entre previsualizaciones.
+              if (capturePath) deleteNativeCapture(capturePath);
               button.disabled = false;
             }
           }),
