@@ -537,6 +537,33 @@ void WifiService::run_reconnect_loop() noexcept {
         if (!running_.load(std::memory_order_acquire)) {
             break;
         }
+        if (is_connected()) {
+            continue;
+        }
+
+        // Si la estacion ya esta asociada al AP solo falta la IP (DHCP en
+        // curso). Volver a pedir la conexion en ese estado hace que el
+        // controlador la desconecte y reinicie el DHCP: en placa se vio un
+        // bucle de reconexiones sin llegar nunca a tener IP. Se espera a que
+        // el DHCP termine (hasta un minuto) sin tocar la asociacion.
+        wifi_ap_record_t associated{};
+        if (esp_wifi_sta_get_ap_info(&associated) == ESP_OK) {
+            const EventBits_t waited =
+                xEventGroupWaitBits(events_, connected_bit | disconnected_bit | stop_bit,
+                                    pdTRUE, false, pdMS_TO_TICKS(60000));
+            if ((waited & stop_bit) != 0) {
+                break;
+            }
+            if ((waited & connected_bit) != 0) {
+                attempt = 0;
+            } else if ((waited & disconnected_bit) == 0) {
+                // Un minuto asociada sin IP: se reinicia la conexion a
+                // proposito (el DHCP se ha quedado atascado).
+                ESP_LOGW(tag, "Wi-Fi associated without an IP for a minute: reconnecting");
+                esp_wifi_disconnect();
+            }
+            continue;
+        }
 
         xEventGroupClearBits(events_, connected_bit | disconnected_bit);
         set_state(WifiConnectionState::Connecting);
