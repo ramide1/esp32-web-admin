@@ -210,7 +210,11 @@ Diferencias entre runtimes:
 
 - **QuickJS**: más pequeño y con integración sencilla (`esp_http_client` como
   API C). Su límite de memoria por contexto y el `interrupt handler` permiten
-  acotar CPU. Ideal para el primer runtime de scripts.
+  acotar CPU. **Evaluado y descartado en esta placa**: se compiló e integró, y
+  la medición dio ~422 KB de flash (cabe) pero **149 KB de heap solo para crear
+  el contexto** (`JS_ComputeMemoryUsage`, 32 y 64 bits) frente a los ~52 KB
+  libres del NodeMCU-32S. El límite es la RAM, no la flash: haría falta una
+  placa con PSRAM. El código se retiró.
 - **WAMR**: formato WASM interoperable, WASI para sistema de archivos limitado
   y `fuel`/timeouts para cotas de ejecución. Es la opción con mejor
   perspectiva a largo plazo y con menor coste de mantenimiento del sandbox,

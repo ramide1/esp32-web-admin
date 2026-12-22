@@ -677,6 +677,7 @@
       cameras_status_live: "Vista directa de {name}.",
       cameras_status_capturing: "Capturando {name}…",
       cameras_status_snapshot_saved: "Instantánea guardada ({path}).",
+      cameras_status_snapshot_unavailable: "La cámara no entrega instantáneas; se muestra un fotograma del stream de {name}.",
       cameras_status_profiles: "Consultando los perfiles de {name}…",
       cameras_status_profiles_count: "{count} perfiles en {name}.",
       cameras_status_no_video: "La cámara {name} no tiene perfiles de vídeo.",
@@ -1269,6 +1270,7 @@
       cameras_status_live: "Live view of {name}.",
       cameras_status_capturing: "Capturing {name}…",
       cameras_status_snapshot_saved: "Snapshot saved ({path}).",
+      cameras_status_snapshot_unavailable: "The camera does not deliver snapshots; a stream frame of {name} is shown instead.",
       cameras_status_profiles: "Reading the profiles of {name}…",
       cameras_status_profiles_count: "{count} profiles in {name}.",
       cameras_status_no_video: "The camera {name} has no video profiles.",
@@ -1861,6 +1863,7 @@
       cameras_status_live: "Vista direta de {name}.",
       cameras_status_capturing: "A capturar {name}…",
       cameras_status_snapshot_saved: "Instantâneo guardado ({path}).",
+      cameras_status_snapshot_unavailable: "A câmara não entrega instantâneos; mostra-se um fotograma do stream de {name}.",
       cameras_status_profiles: "A consultar os perfis de {name}…",
       cameras_status_profiles_count: "{count} perfis em {name}.",
       cameras_status_no_video: "A câmara {name} não tem perfis de vídeo.",
@@ -4971,7 +4974,15 @@
       const profiles = session.profiles || (await loadProfiles(camera, services));
       sessions.set(camera.id, { ...session, services, profiles });
 
-      for (const profile of profiles) {
+      // El video lo consume el ESP32 (captura de fotograma o directo): se
+      // prefiere el perfil mas ligero (el sub-stream de 640x360) frente al
+      // principal de 720p, cuyo fotograma clave pesa tres veces mas.
+      const lightest = [...profiles].sort((first, second) => {
+        const firstPixels = first.width && first.height ? first.width * first.height : Infinity;
+        const secondPixels = second.width && second.height ? second.width * second.height : Infinity;
+        return firstPixels - secondPixels;
+      });
+      for (const profile of lightest) {
         const uri = await getStreamUri(camera, services, profile.token);
         if (!uri) continue;
         sessions.set(camera.id, { ...sessions.get(camera.id), streamUri: uri });
@@ -5624,6 +5635,66 @@
       return "";
     }
 
+    // Pinta en el recuadro un fotograma del stream de la camara: el ESP32
+    // captura un fotograma clave H.264 y el navegador lo decodifica. Si el
+    // navegador no puede, se intenta la instantanea JPEG de la camara. Con
+    // "quiet" no toca la barra de estado (la usa el boton de instantanea).
+    async function showCameraPreview(frame, camera, { quiet = false } = {}) {
+      const status = (message, kind) => {
+        if (!quiet) setStatus(message, kind);
+      };
+      // WebCodecs solo existe en contextos seguros, pero el decodificador
+      // nativo de <video> tambien sirve.
+      const canDecode = typeof VideoDecoder !== "undefined" || canPlayNativeVideo();
+      let capturePath = "";
+      try {
+        if (!canDecode) {
+          const snapshot = await fetchSnapshotPreview(camera);
+          if (!snapshot) throw new Error(previewUnavailableReason());
+          showImage(frame, snapshot);
+          status(t("cameras_status_preview_snapshot", { name: camera.name }), "ok");
+          return true;
+        }
+        const uri = await resolveStreamUri(camera);
+        const result = await invokeNative(MODULE_ID, "camera.capture", {
+          url: uri,
+          user: camera.user || "",
+          password: camera.password || "",
+          name: slugify(camera.name || camera.url),
+        });
+        if (!result?.path) throw new Error(t("cameras_error_preview_failed"));
+        capturePath = result.path;
+        const bytes = await fetchNativeBytes(result.path);
+        await showPreview(frame, bytes, result);
+        status(
+          t("cameras_status_preview_done", {
+            name: camera.name,
+            size: formatBytes(result.bytes || bytes.length),
+          }),
+          "ok",
+        );
+        return true;
+      } catch (error) {
+        // El navegador puede aceptar el MP4 y fallar al decodificarlo: si la
+        // camara entrega una instantanea, se muestra al menos eso.
+        const snapshot = await fetchSnapshotPreview(camera).catch(() => "");
+        if (snapshot) {
+          showImage(frame, snapshot);
+          status(t("cameras_status_preview_snapshot", { name: camera.name }), "ok");
+          return true;
+        }
+        if (!quiet) {
+          showFrameError(frame, error?.message);
+          status(error?.message || t("cameras_error_preview_failed"), "error");
+        }
+        return false;
+      } finally {
+        // El fotograma ya esta (o no) en el navegador: la captura se borra
+        // siempre para no ocupar espacio entre previsualizaciones.
+        if (capturePath) deleteNativeCapture(capturePath);
+      }
+    }
+
     // -------------------------------------------------------------------------
     // Directo: el ESP32 reenvia los paquetes RTP por UDP y el navegador
     // reensambla el H.264 y lo reproduce con Media Source Extensions.
@@ -6006,12 +6077,13 @@
       stopActiveLive = stop;
 
       // Si en unos segundos no llego ni un fotograma, se avisa en vez de
-      // dejar el recuadro en negro para siempre.
+      // dejar el recuadro en negro para siempre. Con el enlace lento de la
+      // camara se da margen: el estado ya dice que se esta esperando video.
       watchdog = setTimeout(() => {
         if (state.appended === 0 && !state.stopped) {
           stop(t("cameras_error_live_no_video"));
         }
-      }, 12000);
+      }, 20000);
 
       const params = new URLSearchParams({ url: uri });
       if (camera.user) params.set("user", camera.user);
@@ -6242,8 +6314,18 @@
               if (frame) showImage(frame, dataUrl);
               setStatus(t("cameras_status_snapshot_saved", { path: savedPath }), "ok");
             } catch (error) {
-              showFrameError(card?.querySelector(".camera-frame"), error?.message);
               setStatus(error?.message || t("cameras_snapshot_failed"), "error");
+              // Hay camaras sin servicio de instantaneas (responden 500): si el
+              // stream RTSP existe, se muestra al menos un fotograma suyo.
+              const frame = card?.querySelector(".camera-frame");
+              if (frame) {
+                const shown = await showCameraPreview(frame, camera, { quiet: true });
+                if (shown) {
+                  setStatus(t("cameras_status_snapshot_unavailable", { name: camera.name }), "ok");
+                } else {
+                  showFrameError(frame, error?.message);
+                }
+              }
             }
           }),
         );
@@ -6408,56 +6490,11 @@
         actions.append(
           actionButton(t("cameras_preview_action"), async (event) => {
             const button = event.currentTarget;
-            // Si el navegador no puede decodificar H.264, el ESP32 no debe
-            // gastar 2-4 s y un fichero en flash para nada: se intenta al
-            // menos la instantanea JPEG de la camara. WebCodecs solo existe
-            // en contextos seguros, pero el decodificador nativo de <video>
-            // tambien sirve.
-            const canDecode = typeof VideoDecoder !== "undefined" || canPlayNativeVideo();
             button.disabled = true;
             setStatus(t("cameras_status_preview", { name: camera.name }));
-            let capturePath = "";
             try {
-              if (!canDecode) {
-                const snapshot = await fetchSnapshotPreview(camera);
-                if (!snapshot) throw new Error(previewUnavailableReason());
-                showImage(frame, snapshot);
-                setStatus(t("cameras_status_preview_snapshot", { name: camera.name }), "ok");
-                return;
-              }
-              const uri = await resolveStreamUri(camera);
-              const result = await invokeNative(MODULE_ID, "camera.capture", {
-                url: uri,
-                user: camera.user || "",
-                password: camera.password || "",
-                name: slugify(camera.name || camera.url),
-              });
-              if (!result?.path) throw new Error(t("cameras_error_preview_failed"));
-              capturePath = result.path;
-              const bytes = await fetchNativeBytes(result.path);
-              await showPreview(frame, bytes, result);
-              setStatus(
-                t("cameras_status_preview_done", {
-                  name: camera.name,
-                  size: formatBytes(result.bytes || bytes.length),
-                }),
-                "ok",
-              );
-            } catch (error) {
-              // El navegador puede aceptar el MP4 y fallar al decodificarlo:
-              // si la camara entrega una instantanea, se muestra al menos eso.
-              const snapshot = await fetchSnapshotPreview(camera).catch(() => "");
-              if (snapshot) {
-                showImage(frame, snapshot);
-                setStatus(t("cameras_status_preview_snapshot", { name: camera.name }), "ok");
-              } else {
-                showFrameError(frame, error?.message);
-                setStatus(error?.message || t("cameras_error_preview_failed"), "error");
-              }
+              await showCameraPreview(frame, camera);
             } finally {
-              // El fotograma ya esta (o no) en el navegador: la captura se
-              // borra siempre para no ocupar espacio entre previsualizaciones.
-              if (capturePath) deleteNativeCapture(capturePath);
               button.disabled = false;
             }
           }),
