@@ -778,6 +778,23 @@ public:
         return true;
     }
 
+    // Prepara `size` bytes contiguos sin copiarlos. El puntero solo vale hasta
+    // la siguiente lectura (fill() puede mover el contenido). Devuelve nullptr
+    // si no llegan a tiempo.
+    const char* take(std::size_t size) {
+        if (size > capacity_) {
+            return nullptr;
+        }
+        while (available() < size) {
+            if (!fill()) {
+                return nullptr;
+            }
+        }
+        const char* data = buffer_ + position_;
+        position_ += size;
+        return data;
+    }
+
     // Lee un byte sin reservar memoria: la captura H.264 pasa por aqui
     // decenas de miles de veces y cada "std::string" seria una asignacion en
     // el heap.
@@ -806,6 +823,8 @@ private:
             position_ = 0;
         }
         if (end_ == capacity_) {
+            ESP_LOGW(tag, "The RTSP buffer is full (%u bytes)",
+                     static_cast<unsigned>(capacity_));
             return false;
         }
 
@@ -824,12 +843,19 @@ private:
         timeval timeout{};
         timeout.tv_sec = static_cast<long>(wait_ms / 1000U);
         timeout.tv_usec = static_cast<long>((wait_ms % 1000U) * 1000U);
-        if (select(fd_ + 1, &readable, nullptr, nullptr, &timeout) <= 0) {
+        const int ready = select(fd_ + 1, &readable, nullptr, nullptr, &timeout);
+        if (ready == 0) {
+            ESP_LOGW(tag, "The RTSP socket stopped delivering data");
+            return false;
+        }
+        if (ready < 0) {
+            ESP_LOGW(tag, "The RTSP socket failed to wait (%d)", errno);
             return false;
         }
 
         const ssize_t received = recv(fd_, buffer_ + end_, capacity_ - end_, 0);
         if (received <= 0) {
+            ESP_LOGW(tag, "The RTSP connection closed (%d)", errno);
             return false;
         }
         end_ += static_cast<std::size_t>(received);
@@ -1405,6 +1431,77 @@ esp_err_t CameraService::probe_rtsp(const std::string& url, const std::string& u
     return ESP_OK;
 }
 
+// Abre la sesion RTSP (DESCRIBE, SETUP y PLAY) sobre un socket ya conectado.
+// `transport` es la cabecera Transport del SETUP (TCP intercalado o UDP).
+// Al volver con ESP_OK el lector queda recibiendo las tramas RTP intercaladas.
+esp_err_t open_rtsp_session(const std::string& url, const std::string& user,
+                            const std::string& password, SocketReader& reader,
+                            const std::string& transport, RtspInfo& info,
+                            std::string& session) {
+    std::string response;
+    int status = 0;
+    int cseq = 1;
+
+    // DESCRIBE: el SDP dice el codec, la resolucion y los conjuntos de
+    // parametros (SPS y PPS).
+    reader.set_deadline(rtsp_timeout_ms);
+    if (!rtsp_exchange(reader, "DESCRIBE", url, user, password, "Accept: application/sdp\r\n",
+                       response, status, cseq)) {
+        return ESP_ERR_TIMEOUT;
+    }
+    if (status < 200 || status >= 300) {
+        ESP_LOGW(tag, "RTSP DESCRIBE to %s returned %d", url.c_str(), status);
+        return ESP_FAIL;
+    }
+
+    parse_sdp(response_body(response), info);
+    if (to_lower(info.codec) != "h264") {
+        ESP_LOGW(tag, "The stream %s is not H.264 (%s)", url.c_str(), info.codec.c_str());
+        return ESP_ERR_INVALID_ARG;
+    }
+    // SETUP: se pide el transporte TCP para que las tramas de video lleguen
+    // intercaladas en el mismo socket (no hay puertos UDP que abrir). Si el
+    // SDP no anuncia control, se usa la URL del stream.
+    const std::vector<std::string> candidates = setup_candidates(url, info.control_url);
+    std::string setup_url;
+    for (const std::string& candidate : candidates) {
+        reader.set_deadline(rtsp_timeout_ms);
+        if (!rtsp_exchange(reader, "SETUP", candidate, user, password,
+                           transport + "\r\n", response, status,
+                           cseq)) {
+            return ESP_ERR_TIMEOUT;
+        }
+        if (status < 200 || status >= 300) {
+            ESP_LOGD(tag, "RTSP SETUP to %s returned %d", candidate.c_str(), status);
+            continue;
+        }
+        setup_url = candidate;
+        session = header_value(response, "Session");
+        const std::size_t parameters = session.find(';');
+        if (parameters != std::string::npos) {
+            session.resize(parameters);
+        }
+        session = trim(session);
+        break;
+    }
+    if (setup_url.empty() || session.empty()) {
+        ESP_LOGW(tag, "RTSP SETUP to %s did not work", url.c_str());
+        return ESP_FAIL;
+    }
+
+    // PLAY: a partir de aqui llegan las tramas RTP.
+    reader.set_deadline(rtsp_timeout_ms);
+    if (!rtsp_exchange(reader, "PLAY", url, user, password, "Session: " + session + "\r\n",
+                       response, status, cseq)) {
+        return ESP_ERR_TIMEOUT;
+    }
+    if (status < 200 || status >= 300) {
+        ESP_LOGW(tag, "RTSP PLAY to %s returned %d", url.c_str(), status);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
 esp_err_t CameraService::capture_keyframe(const std::string& url, const std::string& user,
                                           const std::string& password, const std::string& path,
                                           KeyframeCapture& capture) {
@@ -1432,71 +1529,16 @@ esp_err_t CameraService::capture_keyframe(const std::string& url, const std::str
     int status = 0;
     int cseq = 1;
 
-    // DESCRIBE: el SDP dice el codec, la resolucion y los conjuntos de
-    // parametros (SPS y PPS).
-    reader.set_deadline(rtsp_timeout_ms);
-    if (!rtsp_exchange(reader, "DESCRIBE", url, user, password, "Accept: application/sdp\r\n",
-                       response, status, cseq)) {
-        close(fd);
-        return ESP_ERR_TIMEOUT;
-    }
-    if (status < 200 || status >= 300) {
-        ESP_LOGW(tag, "RTSP DESCRIBE to %s returned %d", url.c_str(), status);
-        close(fd);
-        return ESP_FAIL;
-    }
-
     RtspInfo info;
-    parse_sdp(response_body(response), info);
-    if (to_lower(info.codec) != "h264") {
-        ESP_LOGW(tag, "The stream %s is not H.264 (%s)", url.c_str(), info.codec.c_str());
-        close(fd);
-        return ESP_ERR_INVALID_ARG;
-    }
-    // SETUP: se pide el transporte TCP para que las tramas de video lleguen
-    // intercaladas en el mismo socket (no hay puertos UDP que abrir). Si el
-    // SDP no anuncia control, se usa la URL del stream.
-    const std::vector<std::string> candidates = setup_candidates(url, info.control_url);
     std::string session;
-    std::string setup_url;
-    for (const std::string& candidate : candidates) {
-        reader.set_deadline(rtsp_timeout_ms);
-        if (!rtsp_exchange(reader, "SETUP", candidate, user, password,
-                           "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n", response, status,
-                           cseq)) {
+    {
+        const esp_err_t opened = open_rtsp_session(
+            url, user, password, reader, "Transport: RTP/AVP/TCP;unicast;interleaved=0-1", info,
+            session);
+        if (opened != ESP_OK) {
             close(fd);
-            return ESP_ERR_TIMEOUT;
+            return opened;
         }
-        if (status < 200 || status >= 300) {
-            ESP_LOGD(tag, "RTSP SETUP to %s returned %d", candidate.c_str(), status);
-            continue;
-        }
-        setup_url = candidate;
-        session = header_value(response, "Session");
-        const std::size_t parameters = session.find(';');
-        if (parameters != std::string::npos) {
-            session.resize(parameters);
-        }
-        session = trim(session);
-        break;
-    }
-    if (setup_url.empty() || session.empty()) {
-        ESP_LOGW(tag, "RTSP SETUP to %s did not work", url.c_str());
-        close(fd);
-        return ESP_FAIL;
-    }
-
-    // PLAY: a partir de aqui llegan las tramas RTP.
-    reader.set_deadline(rtsp_timeout_ms);
-    if (!rtsp_exchange(reader, "PLAY", url, user, password, "Session: " + session + "\r\n",
-                       response, status, cseq)) {
-        close(fd);
-        return ESP_ERR_TIMEOUT;
-    }
-    if (status < 200 || status >= 300) {
-        ESP_LOGW(tag, "RTSP PLAY to %s returned %d", url.c_str(), status);
-        close(fd);
-        return ESP_FAIL;
     }
 
     // Los conjuntos de parametros del SDP ("sprop-parameter-sets") se escriben
@@ -1741,6 +1783,106 @@ esp_err_t CameraService::capture_keyframe(const std::string& url, const std::str
     ESP_LOGI(tag, "Captured a keyframe of %s (%u bytes)", url.c_str(),
              static_cast<unsigned>(written));
     return ESP_OK;
+}
+
+esp_err_t CameraService::stream_rtsp(const std::string& url, const std::string& user,
+                                     const std::string& password, const RtspStreamSink& sink) {
+    RtspTarget target;
+    if (!parse_rtsp_url(url, target)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    // TCP intercalado: la camara entrega el stream fiabilizado y a su ritmo,
+    // sin perder paquetes por rafagas (UDP desbordaba los buffers del ESP32 y
+    // ningun fotograma llegaba completo). Es el mismo transporte que usa la
+    // captura de fotograma.
+    const int fd = connect_socket(target.host, target.port, rtsp_timeout_ms);
+    if (fd < 0) {
+        ESP_LOGW(tag, "Unable to connect to %s:%u", target.host.c_str(),
+                 static_cast<unsigned>(target.port));
+        return ESP_ERR_TIMEOUT;
+    }
+    SocketReader reader(fd);
+    // 4 KB bastan para el SDP y para un paquete RTP, y el heap de esta placa
+    // esta fragmentado: reservar 8 KB podia fallar.
+    if (!reader.begin(4096)) {
+        ESP_LOGW(tag, "No memory for the RTSP buffer");
+        close(fd);
+        return ESP_ERR_NO_MEM;
+    }
+
+    RtspInfo info;
+    std::string session;
+    const esp_err_t result = open_rtsp_session(
+        url, user, password, reader, "Transport: RTP/AVP/TCP;unicast;interleaved=0-1", info,
+        session);
+
+    if (result == ESP_OK) {
+        // Los conjuntos de parametros del SDP van primero: hay camaras que no
+        // los repiten dentro del stream y el navegador los necesita para el
+        // segmento de inicializacion.
+        bool keep = true;
+        if (!info.parameter_sets.empty()) {
+            keep = sink(true, info.parameter_sets.data(), info.parameter_sets.size());
+        }
+        while (keep) {
+            // Cada lectura espera como mucho 10 s: un silencio mayor cierra el
+            // directo en vez de dejarlo colgado.
+            reader.set_deadline(10000);
+            char marker = '\0';
+            if (!reader.read_byte(marker)) {
+                break;
+            }
+            if (marker != '$') {
+                // Dato que no es una trama intercalada: se descarta.
+                continue;
+            }
+            const char* header = reader.take(3);
+            if (header == nullptr) {
+                break;
+            }
+            const std::uint8_t channel = static_cast<std::uint8_t>(header[0]);
+            const std::size_t length = (static_cast<std::uint8_t>(header[1]) << 8) |
+                                       static_cast<std::uint8_t>(header[2]);
+            if (length == 0) {
+                continue;
+            }
+            if (length > 2048) {
+                // No es un paquete RTP normal: se descarta entero.
+                std::size_t remaining = length;
+                while (remaining > 0) {
+                    const std::size_t piece = std::min<std::size_t>(remaining, 1024);
+                    if (reader.take(piece) == nullptr) {
+                        keep = false;
+                        break;
+                    }
+                    remaining -= piece;
+                }
+                continue;
+            }
+            const char* payload = reader.take(length);
+            if (payload == nullptr) {
+                break;
+            }
+            if (channel != 0) {
+                // Canal RTCP: el reenvio solo lleva el video.
+                continue;
+            }
+            // El consumidor puede pedir el corte (el navegador se desconecto).
+            keep = sink(false, payload, length);
+        }
+    }
+
+    // TEARDOWN: se cierra la sesion de la camara (best effort).
+    reader.reset();
+    reader.set_deadline(500);
+    std::string response;
+    int status = 0;
+    int cseq = 1000;
+    rtsp_exchange(reader, "TEARDOWN", url, user, password, "Session: " + session + "\r\n",
+                  response, status, cseq);
+    close(fd);
+    return result;
 }
 
 }  // namespace esp_admin::camera

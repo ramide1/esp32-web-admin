@@ -141,3 +141,11 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
 # EB:D4:10:40:E4:BB:3E:C7:42:C9:E3:81:D3:1E:F2:A4:1A:48:B6:68:5C:96:E7:CE:F3:C1:DF:6C:D4:33:1C:99).
 CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="certs/globalsign_root_ca.pem"
+
+# TCP window and send buffer for the live camera forwarding. The 5760-byte
+# defaults (four segments) collapse the congestion window on any Wi-Fi loss,
+# and the live relay fell to a fraction of the camera's rate. 11 KB keeps
+# eight segments in flight so a loss recovers without stalling the stream.
+# The buffers are allocated per connection from the heap, only while in use.
+CONFIG_LWIP_TCP_WND_DEFAULT=11520
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=11520

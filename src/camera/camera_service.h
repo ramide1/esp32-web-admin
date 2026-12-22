@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -106,6 +107,23 @@ public:
     esp_err_t capture_keyframe(const std::string& url, const std::string& user,
                                const std::string& password, const std::string& path,
                                KeyframeCapture& capture);
+
+    // Consumidor de un directo RTSP: recibe los SPS/PPS que anuncia el SDP
+    // (en base64, "SPS,PPS") como primer registro y despues cada paquete RTP
+    // del track de video, tal cual llega (cabecera RTP incluida). Devolver
+    // false corta el stream (por ejemplo, si el navegador cerro la conexion).
+    using RtspStreamSink =
+        std::function<bool(bool parameter_sets, const char* data, std::size_t size)>;
+
+    // Abre un stream RTSP y entrega los paquetes RTP al consumidor hasta que
+    // devuelva false o la camara cierre la sesion. El ESP32 no decodifica ni
+    // guarda el video: la memoria usada es fija (el buffer del lector RTSP).
+    //
+    // Devuelve ESP_ERR_INVALID_ARG si la URL no es valida o el stream no es
+    // H.264, ESP_ERR_TIMEOUT si la camara no responde, ESP_ERR_NO_MEM si no
+    // hay memoria para el buffer y ESP_FAIL si la sesion RTSP falla.
+    esp_err_t stream_rtsp(const std::string& url, const std::string& user,
+                          const std::string& password, const RtspStreamSink& sink);
 
 private:
     FileSystemService& storage_;

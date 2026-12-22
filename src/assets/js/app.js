@@ -717,6 +717,14 @@
       cameras_live_action: "Ver directo",
       cameras_capture_action: "Capturar",
       cameras_preview_action: "Vista previa",
+      cameras_live_action: "Ver en directo",
+      cameras_live_stop: "Detener el directo",
+      cameras_status_live_waiting: "Conectando con el directo de {name}…",
+      cameras_status_live: "Directo de {name} en marcha.",
+      cameras_status_live_stopped: "Directo de {name} detenido.",
+      cameras_error_live_unsupported: "Este navegador no admite el directo (Media Source Extensions).",
+      cameras_error_live_failed: "No se pudo abrir el directo.",
+      cameras_error_live_no_video: "La cámara no está entregando vídeo en directo.",
       cameras_status_preview: "Capturando un fotograma de {name}…",
       cameras_status_preview_done: "Vista previa de {name} lista ({size}).",
       cameras_status_preview_snapshot: "Este navegador no puede decodificar el vídeo; se muestra una instantánea de {name}.",
@@ -1301,6 +1309,14 @@
       cameras_live_action: "Live view",
       cameras_capture_action: "Capture",
       cameras_preview_action: "Preview",
+      cameras_live_action: "Watch live",
+      cameras_live_stop: "Stop the live view",
+      cameras_status_live_waiting: "Connecting to the live view of {name}…",
+      cameras_status_live: "Live view of {name} running.",
+      cameras_status_live_stopped: "Live view of {name} stopped.",
+      cameras_error_live_unsupported: "This browser does not support the live view (Media Source Extensions).",
+      cameras_error_live_failed: "The live view could not be opened.",
+      cameras_error_live_no_video: "The camera is not delivering live video.",
       cameras_status_preview: "Capturing a frame from {name}…",
       cameras_status_preview_done: "Preview of {name} is ready ({size}).",
       cameras_status_preview_snapshot: "This browser cannot decode the video; a snapshot of {name} is shown instead.",
@@ -1885,6 +1901,14 @@
       cameras_live_action: "Ver direto",
       cameras_capture_action: "Capturar",
       cameras_preview_action: "Pré-visualização",
+      cameras_live_action: "Ver em direto",
+      cameras_live_stop: "Parar o direto",
+      cameras_status_live_waiting: "A ligar ao direto de {name}…",
+      cameras_status_live: "Direto de {name} em curso.",
+      cameras_status_live_stopped: "Direto de {name} parado.",
+      cameras_error_live_unsupported: "Este navegador não suporta o direto (Media Source Extensions).",
+      cameras_error_live_failed: "Não foi possível abrir o direto.",
+      cameras_error_live_no_video: "A câmara não está a entregar vídeo em direto.",
       cameras_status_preview: "A capturar um fotograma de {name}…",
       cameras_status_preview_done: "Pré-visualização de {name} pronta ({size}).",
       cameras_status_preview_snapshot: "Este navegador não consegue descodificar o vídeo; mostra-se um instantâneo de {name}.",
@@ -5600,6 +5624,448 @@
       return "";
     }
 
+    // -------------------------------------------------------------------------
+    // Directo: el ESP32 reenvia los paquetes RTP por UDP y el navegador
+    // reensambla el H.264 y lo reproduce con Media Source Extensions.
+    // -------------------------------------------------------------------------
+
+    // Base64 -> bytes (conjuntos de parametros que anuncia el SDP).
+    function base64ToBytes(text) {
+      const binary = atob(text);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
+      }
+      return bytes;
+    }
+
+    // Cabecera RTP (RFC 3550): devuelve la carga H.264 y los datos de la
+    // trama, o null si el paquete no sirve.
+    function parseRtpPacket(packet) {
+      if (packet.length < 13) return null;
+      const first = packet[0];
+      let offset = 12 + (first & 0x0f) * 4;
+      if ((first & 0x10) !== 0) {
+        if (packet.length < offset + 4) return null;
+        offset += 4 + (((packet[offset + 2] << 8) | packet[offset + 3]) * 4);
+      }
+      if (packet.length <= offset) return null;
+      return {
+        marker: (packet[1] & 0x80) !== 0,
+        timestamp: ((packet[4] << 24) | (packet[5] << 16) | (packet[6] << 8) | packet[7]) >>> 0,
+        payload: packet.subarray(offset),
+      };
+    }
+
+    // Deshace el empaquetado RTP del H.264 (RFC 6184): NAL simples, agregados
+    // STAP-A y fragmentos FU-A. Con perdida de paquetes (UDP) un FU-A
+    // incompleto se descarta en cuanto empieza otro.
+    class H264Depacketizer {
+      constructor() {
+        this.parts = null;
+        this.timestamp = 0;
+      }
+
+      push(payload, timestamp, output) {
+        if (!payload.length) return;
+        const type = payload[0] & 0x1f;
+        if (type === 24) {
+          let offset = 1;
+          while (offset + 2 <= payload.length) {
+            const size = (payload[offset] << 8) | payload[offset + 1];
+            offset += 2;
+            if (size === 0 || offset + size > payload.length) break;
+            output.push(payload.subarray(offset, offset + size));
+            offset += size;
+          }
+          return;
+        }
+        if (type === 28) {
+          if (payload.length < 3) return;
+          const header = payload[1];
+          if (header & 0x80) {
+            this.parts = [Uint8Array.of((payload[0] & 0xe0) | (header & 0x1f))];
+            this.timestamp = timestamp;
+          }
+          if (!this.parts || this.timestamp !== timestamp) return;
+          this.parts.push(payload.subarray(2));
+          if (header & 0x40) {
+            let total = 0;
+            for (const part of this.parts) total += part.length;
+            const nal = new Uint8Array(total);
+            let offset = 0;
+            for (const part of this.parts) {
+              nal.set(part, offset);
+              offset += part.length;
+            }
+            this.parts = null;
+            output.push(nal);
+          }
+          return;
+        }
+        output.push(payload);
+      }
+    }
+
+    // Segmento de inicializacion fMP4 del directo: ftyp + moov con el avcC y
+    // la caja mvex que exige MSE.
+    function buildLiveInit(sps, pps, width, height) {
+      const displayWidth = width > 0 ? width : 640;
+      const displayHeight = height > 0 ? height : 360;
+      const timescale = 90000;
+      const avc1 = mp4Box(
+        "avc1",
+        new Uint8Array(6),
+        uint16(1),
+        uint16(0), uint16(0), uint32(0), uint32(0), uint32(0),
+        uint16(displayWidth), uint16(displayHeight),
+        uint32(0x00480000), uint32(0x00480000),
+        uint32(0),
+        uint16(1),
+        new Uint8Array(32),
+        uint16(0x0018),
+        uint16(0xffff),
+        mp4Box("avcC", buildAvcC(sps, pps)),
+      );
+      const matrix = concatenateBytes([
+        uint32(0x00010000), uint32(0), uint32(0),
+        uint32(0), uint32(0x00010000), uint32(0),
+        uint32(0), uint32(0), uint32(0x40000000),
+      ]);
+      const ftyp = mp4Box(
+        "ftyp",
+        new TextEncoder().encode("isom"),
+        uint32(512),
+        new TextEncoder().encode("isomiso2avc1mp41"),
+      );
+      const mvhd = mp4FullBox(
+        "mvhd", 0, 0,
+        uint32(0), uint32(0), uint32(timescale), uint32(0),
+        uint32(0x00010000), uint16(0x0100), uint16(0), uint32(0), uint32(0),
+        matrix, new Uint8Array(24), uint32(2),
+      );
+      const tkhd = mp4FullBox(
+        "tkhd", 0, 3,
+        uint32(0), uint32(0), uint32(1), uint32(0), uint32(0),
+        uint32(0), uint32(0), uint16(0), uint16(0), uint16(0), uint16(0),
+        matrix, uint32(displayWidth * 65536), uint32(displayHeight * 65536),
+      );
+      const mdhd = mp4FullBox(
+        "mdhd", 0, 0,
+        uint32(0), uint32(0), uint32(timescale), uint32(0),
+        uint16(0x55c4), uint16(0),
+      );
+      const hdlr = mp4FullBox(
+        "hdlr", 0, 0,
+        uint32(0), new TextEncoder().encode("vide"), new Uint8Array(12),
+        new TextEncoder().encode("VideoHandler\0"),
+      );
+      const vmhd = mp4FullBox("vmhd", 0, 1, uint16(0), uint16(0), uint16(0), uint16(0));
+      const dinf = mp4Box("dinf", mp4FullBox("dref", 0, 0, uint32(1), mp4FullBox("url ", 0, 1)));
+      const stsd = mp4FullBox("stsd", 0, 0, uint32(1), avc1);
+      const trex = mp4FullBox(
+        "trex", 0, 0,
+        uint32(1), uint32(1), uint32(4500), uint32(0), uint32(0),
+      );
+      return concatenateBytes([
+        ftyp,
+        mp4Box(
+          "moov",
+          mvhd,
+          mp4Box(
+            "trak",
+            tkhd,
+            mp4Box(
+              "mdia",
+              mdhd,
+              hdlr,
+              mp4Box(
+                "minf",
+                vmhd,
+                dinf,
+                mp4Box(
+                  "stbl",
+                  stsd,
+                  mp4FullBox("stts", 0, 0, uint32(0)),
+                  mp4FullBox("stsc", 0, 0, uint32(0)),
+                  mp4FullBox("stsz", 0, 0, uint32(0), uint32(0)),
+                  mp4FullBox("stco", 0, 0, uint32(0)),
+                ),
+              ),
+            ),
+          ),
+          mp4Box("mvex", trex),
+        ),
+      ]);
+    }
+
+    // Fragmento fMP4 (moof + mdat) con una muestra: una unidad de acceso.
+    function buildLiveFragment(sequence, decodeTime, duration, sample, isKey) {
+      const sampleFlags = isKey ? 0x02000000 : 0x01010000;
+      const buildMoof = (dataOffset) =>
+        mp4Box(
+          "moof",
+          mp4FullBox("mfhd", 0, 0, uint32(sequence)),
+          mp4Box(
+            "traf",
+            // tfhd con default-base-is-moof: las direcciones se refieren al
+            // principio del moof.
+            mp4FullBox("tfhd", 0, 0x020000, uint32(1)),
+            mp4FullBox(
+              "tfdt", 1, 0,
+              uint32(Math.floor(decodeTime / 0x100000000) >>> 0),
+              uint32(decodeTime >>> 0),
+            ),
+            mp4FullBox(
+              "trun", 0, 0x000701, uint32(1), uint32(dataOffset),
+              uint32(duration), uint32(sample.length), uint32(sampleFlags),
+            ),
+          ),
+        );
+      const moofLength = buildMoof(0).length;
+      const moof = buildMoof(moofLength + 8);
+      return concatenateBytes([moof, mp4Box("mdat", sample)]);
+    }
+
+    // Directo activo: solo hay uno a la vez (el ESP32 atiende una sesion RTSP
+    // de video).
+    let stopActiveLive = null;
+
+    // Abre el directo de una camara en el recuadro. Devuelve una funcion para
+    // detenerlo; `onEnd` avisa cuando termina (por error o por parada).
+    async function startLivePreview(frame, camera, onEnd) {
+      if (typeof MediaSource === "undefined") {
+        throw new Error(t("cameras_error_live_unsupported"));
+      }
+      if (stopActiveLive) stopActiveLive();
+      const uri = await resolveStreamUri(camera);
+      const mediaSource = new MediaSource();
+      const video = document.createElement("video");
+      video.className = "camera-preview camera-live";
+      video.muted = true;
+      video.playsInline = true;
+      const objectUrl = URL.createObjectURL(mediaSource);
+      video.src = objectUrl;
+      frame.replaceChildren(video);
+      video.play().catch(() => {});
+      await new Promise((resolve) => {
+        mediaSource.addEventListener("sourceopen", resolve, { once: true });
+      });
+
+      const controller = new AbortController();
+      const state = {
+        stopped: false,
+        error: null,
+        appended: 0,
+        sourceBuffer: null,
+        queue: [],
+        sps: null,
+        pps: null,
+        firstTimestamp: null,
+        lastTimestamp: null,
+        sequence: 0,
+        auTimestamp: null,
+        auNals: [],
+      };
+
+      const pump = () => {
+        const sourceBuffer = state.sourceBuffer;
+        if (!sourceBuffer || sourceBuffer.updating || !state.queue.length) return;
+        const next = state.queue.shift();
+        try {
+          sourceBuffer.appendBuffer(next);
+        } catch (_error) {
+          // El buffer del navegador esta lleno: se descarta lo pendiente y se
+          // queda lo que ya se estaba reproduciendo.
+          state.queue.length = 0;
+        }
+      };
+
+      // Se descarta lo viejo para que la memoria del navegador no crezca sin
+      // limite durante un directo largo.
+      const trim = () => {
+        const sourceBuffer = state.sourceBuffer;
+        if (!sourceBuffer || sourceBuffer.updating || !sourceBuffer.buffered.length) return;
+        const start = sourceBuffer.buffered.start(0);
+        const keep = video.currentTime - 15;
+        if (keep > start + 5) {
+          try {
+            sourceBuffer.remove(start, keep);
+          } catch (_error) {
+            // Sin margen para quitar: se deja como esta.
+          }
+        }
+      };
+
+      const flushAccessUnit = () => {
+        const nals = state.auNals;
+        state.auNals = [];
+        const timestamp = state.auTimestamp;
+        let hasSlice = false;
+        let isKey = false;
+        for (const nal of nals) {
+          const type = nal[0] & 0x1f;
+          if (type === 7) state.sps = nal;
+          else if (type === 8) state.pps = nal;
+          else if (type >= 1 && type <= 5) {
+            hasSlice = true;
+            if (type === 5) isKey = true;
+          }
+        }
+        if (!hasSlice) return;
+        if (!state.sourceBuffer) {
+          // Se espera al primer fotograma clave: empezar a mitad de GOP deja
+          // al decodificador sin referencia.
+          if (!state.sps || !state.pps || !isKey) return;
+          const codec = avcCodecString(state.sps);
+          if (!MediaSource.isTypeSupported(`video/mp4; codecs="${codec}"`)) {
+            throw new Error(t("cameras_error_live_unsupported"));
+          }
+          const sourceBuffer = mediaSource.addSourceBuffer(`video/mp4; codecs="${codec}"`);
+          sourceBuffer.mode = "segments";
+          sourceBuffer.addEventListener("updateend", () => {
+            trim();
+            pump();
+          });
+          state.sourceBuffer = sourceBuffer;
+          const dimensions = spsDimensions(state.sps);
+          state.queue.push(
+            buildLiveInit(state.sps, state.pps, dimensions.width, dimensions.height),
+          );
+        }
+        if (state.firstTimestamp === null) state.firstTimestamp = timestamp;
+        const decodeTime = (timestamp - state.firstTimestamp) >>> 0;
+        let duration = 4500;
+        if (state.lastTimestamp !== null) {
+          const delta = (timestamp - state.lastTimestamp) >>> 0;
+          if (delta > 0 && delta < 90000) duration = delta;
+        }
+        state.lastTimestamp = timestamp;
+        state.sequence += 1;
+
+        // Muestra en formato AVCC: cada NAL con su longitud de 4 bytes delante.
+        let size = 0;
+        for (const nal of nals) size += nal.length + 4;
+        const sample = new Uint8Array(size);
+        let offset = 0;
+        for (const nal of nals) {
+          sample[offset++] = (nal.length >> 24) & 0xff;
+          sample[offset++] = (nal.length >> 16) & 0xff;
+          sample[offset++] = (nal.length >> 8) & 0xff;
+          sample[offset++] = nal.length & 0xff;
+          sample.set(nal, offset);
+          offset += nal.length;
+        }
+        state.queue.push(
+          buildLiveFragment(state.sequence, decodeTime, duration, sample, isKey),
+        );
+        state.appended += 1;
+        pump();
+      };
+
+      const depacketizer = new H264Depacketizer();
+      const handlePacket = (packet) => {
+        const rtp = parseRtpPacket(packet);
+        if (!rtp) return;
+        const nals = [];
+        depacketizer.push(rtp.payload, rtp.timestamp, nals);
+        if (state.auTimestamp !== rtp.timestamp) {
+          flushAccessUnit();
+          state.auTimestamp = rtp.timestamp;
+        }
+        for (const nal of nals) state.auNals.push(nal);
+        if (rtp.marker) flushAccessUnit();
+      };
+
+      // Si la reproduccion se queda esperando (nos retrasamos), se salta al
+      // borde del directo.
+      video.addEventListener("waiting", () => {
+        const sourceBuffer = state.sourceBuffer;
+        if (!sourceBuffer || !sourceBuffer.buffered.length) return;
+        const edge = sourceBuffer.buffered.end(sourceBuffer.buffered.length - 1);
+        if (edge - video.currentTime > 1) video.currentTime = edge - 0.2;
+      });
+
+      let watchdog = null;
+      const stop = (error) => {
+        if (state.stopped) return;
+        state.stopped = true;
+        clearTimeout(watchdog);
+        controller.abort();
+        try {
+          video.pause();
+        } catch (_error) {
+          // El video ya no existe.
+        }
+        video.removeAttribute("src");
+        video.load();
+        URL.revokeObjectURL(objectUrl);
+        if (stopActiveLive === stop) stopActiveLive = null;
+        if (onEnd) onEnd(error);
+      };
+      stopActiveLive = stop;
+
+      // Si en unos segundos no llego ni un fotograma, se avisa en vez de
+      // dejar el recuadro en negro para siempre.
+      watchdog = setTimeout(() => {
+        if (state.appended === 0 && !state.stopped) {
+          stop(t("cameras_error_live_no_video"));
+        }
+      }, 12000);
+
+      const params = new URLSearchParams({ url: uri });
+      if (camera.user) params.set("user", camera.user);
+      if (camera.password) params.set("password", camera.password);
+
+      (async () => {
+        const response = await fetch(`/api/modules/cameras/live?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!response.ok || !response.body) throw new Error(t("cameras_error_live_failed"));
+        const reader = response.body.getReader();
+        let pending = new Uint8Array(0);
+        while (!state.stopped) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (!value || !value.length) continue;
+          const merged = new Uint8Array(pending.length + value.length);
+          merged.set(pending);
+          merged.set(value, pending.length);
+          pending = merged;
+          let offset = 0;
+          while (offset + 3 <= pending.length) {
+            const kind = pending[offset];
+            const length = (pending[offset + 1] << 8) | pending[offset + 2];
+            if (offset + 3 + length > pending.length) break;
+            const body = pending.subarray(offset + 3, offset + 3 + length);
+            if (kind === 0) {
+              // Conjuntos de parametros del SDP ("SPS,PPS" en base64).
+              const [spsText, ppsText] = new TextDecoder().decode(body).split(",");
+              if (spsText) state.sps = base64ToBytes(spsText.trim());
+              if (ppsText) state.pps = base64ToBytes(ppsText.trim());
+            } else if (kind === 1) {
+              handlePacket(body);
+            }
+            offset += 3 + length;
+          }
+          pending = pending.slice(offset);
+        }
+      })()
+        .catch((error) => {
+          if (!state.stopped) {
+            state.error = error?.message || t("cameras_error_live_failed");
+          }
+        })
+        .finally(() => {
+          stop(
+            state.error ||
+              (state.appended === 0 ? t("cameras_error_live_no_video") : undefined),
+          );
+        });
+
+      return stop;
+    }
+
     function infoGrid(entries) {
       const list = document.createElement("dl");
       list.className = "camera-info";
@@ -5992,6 +6458,38 @@
               // El fotograma ya esta (o no) en el navegador: la captura se
               // borra siempre para no ocupar espacio entre previsualizaciones.
               if (capturePath) deleteNativeCapture(capturePath);
+              button.disabled = false;
+            }
+          }),
+        );
+
+        actions.append(
+          actionButton(t("cameras_live_action"), async (event) => {
+            const button = event.currentTarget;
+            if (button.dataset.live === "true") {
+              if (stopActiveLive) stopActiveLive();
+              return;
+            }
+            button.disabled = true;
+            setStatus(t("cameras_status_live_waiting", { name: camera.name }));
+            try {
+              await startLivePreview(frame, camera, (error) => {
+                button.dataset.live = "false";
+                button.textContent = t("cameras_live_action");
+                if (error) {
+                  setStatus(error, "error");
+                  showFrameError(frame, error);
+                } else {
+                  setStatus(t("cameras_status_live_stopped", { name: camera.name }), "ok");
+                }
+              });
+              button.dataset.live = "true";
+              button.textContent = t("cameras_live_stop");
+              setStatus(t("cameras_status_live", { name: camera.name }), "ok");
+            } catch (error) {
+              showFrameError(frame, error?.message);
+              setStatus(error?.message || t("cameras_error_live_failed"), "error");
+            } finally {
               button.disabled = false;
             }
           }),

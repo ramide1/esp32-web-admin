@@ -83,7 +83,7 @@ extern "C" void app_main() {
     static esp_admin::HttpServer http_server(wifi_service, storage_service, metrics_service,
                                              scheduler_service, module_service, settings_service,
                                              terminal_service, database_service, tunnel_service,
-                                             module_catalog, module_runtime);
+                                             module_catalog, module_runtime, camera_service);
 
     esp_err_t result = initialize_nvs();
     if (result != ESP_OK) {

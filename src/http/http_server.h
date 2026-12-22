@@ -5,6 +5,7 @@
 
 #include "esp_err.h"
 #include "esp_http_server.h"
+#include "camera/camera_service.h"
 #include "database/database_service.h"
 #include "modules/module_catalog.h"
 #include "modules/module_runtime.h"
@@ -25,7 +26,8 @@ public:
                scheduler::SchedulerService& scheduler, modules::ModuleService& modules,
                settings::SettingsService& settings, terminal::TerminalService& terminal,
                database::DatabaseService& database, network::TunnelService& tunnel,
-               modules::ModuleCatalog& catalog, modules::ModuleRuntime& module_runtime);
+               modules::ModuleCatalog& catalog, modules::ModuleRuntime& module_runtime,
+               camera::CameraService& camera);
     ~HttpServer();
 
     HttpServer(const HttpServer&) = delete;
@@ -57,6 +59,7 @@ private:
     static esp_err_t install_module_handler(httpd_req_t* request);
     static esp_err_t module_handler(httpd_req_t* request);
     static esp_err_t module_action_handler(httpd_req_t* request);
+    static esp_err_t camera_live_handler(httpd_req_t* request);
     static esp_err_t get_locale_handler(httpd_req_t* request);
     static esp_err_t update_locale_handler(httpd_req_t* request);
     static esp_err_t get_site_handler(httpd_req_t* request);
@@ -84,6 +87,7 @@ private:
     bool is_files_module_available() const;
     bool is_terminal_module_available() const;
     bool is_records_module_available() const;
+    bool is_cameras_module_available() const;
     esp_err_t send_health(httpd_req_t* request);
     esp_err_t send_system(httpd_req_t* request);
     esp_err_t send_file_list(httpd_req_t* request);
@@ -120,6 +124,7 @@ private:
     modules::ModuleService& modules_;
     modules::ModuleCatalog& catalog_;
     modules::ModuleRuntime& module_runtime_;
+    camera::CameraService& camera_;
     settings::SettingsService& settings_;
     terminal::TerminalService& terminal_;
     database::DatabaseService& database_;

@@ -15,6 +15,8 @@
 
 #include <unistd.h>
 
+#include <lwip/sockets.h>
+
 #include "app_config.h"
 #include "cJSON.h"
 #include "embedded_assets.h"
@@ -971,7 +973,8 @@ HttpServer::HttpServer(WifiService& wifi, FileSystemService& storage, SystemMetr
                        scheduler::SchedulerService& scheduler, modules::ModuleService& modules,
                        settings::SettingsService& settings, terminal::TerminalService& terminal,
                        database::DatabaseService& database, network::TunnelService& tunnel,
-                       modules::ModuleCatalog& catalog, modules::ModuleRuntime& module_runtime)
+                       modules::ModuleCatalog& catalog, modules::ModuleRuntime& module_runtime,
+                       camera::CameraService& camera)
     : wifi_(wifi),
       storage_(storage),
       metrics_(metrics),
@@ -979,6 +982,7 @@ HttpServer::HttpServer(WifiService& wifi, FileSystemService& storage, SystemMetr
       modules_(modules),
       catalog_(catalog),
       module_runtime_(module_runtime),
+      camera_(camera),
       settings_(settings),
       terminal_(terminal),
       database_(database),
@@ -1067,6 +1071,7 @@ bool HttpServer::register_handlers() {
         // encajaria con "/api/modules/catalog".
         {"/api/modules/catalog", HTTP_GET, &HttpServer::module_catalog_handler, nullptr},
         {"/api/modules/install", HTTP_POST, &HttpServer::install_module_handler, nullptr},
+        {"/api/modules/cameras/live", HTTP_GET, &HttpServer::camera_live_handler, nullptr},
         {"/api/modules/*", HTTP_GET, &HttpServer::module_handler, nullptr},
         {"/api/modules/*", HTTP_PUT, &HttpServer::module_handler, nullptr},
         {"/api/modules/*", HTTP_DELETE, &HttpServer::module_handler, nullptr},
@@ -1166,6 +1171,10 @@ bool HttpServer::is_terminal_module_available() const {
 
 bool HttpServer::is_records_module_available() const {
     return modules_.enabled("records");
+}
+
+bool HttpServer::is_cameras_module_available() const {
+    return modules_.enabled("cameras");
 }
 
 esp_err_t HttpServer::health_handler(httpd_req_t* request) {
@@ -2182,6 +2191,224 @@ esp_err_t HttpServer::module_action_handler(httpd_req_t* request) {
         return sent;
     }
     return httpd_resp_send_chunk(request, nullptr, 0);
+}
+
+namespace {
+
+// Contexto del directo de una camara: la peticion ya esta desacoplada de la
+// tarea del servidor HTTP y la escribe la tarea del stream.
+struct CameraLiveContext {
+    httpd_req_t* request;
+    std::string url;
+    std::string user;
+    std::string password;
+    camera::CameraService* camera;
+};
+
+// Reenvia los paquetes RTP al navegador con un marco simple: 1 byte de tipo
+// (0 = SPS/PPS del SDP, 1 = paquete RTP), 2 bytes de longitud (big endian) y el
+// paquete tal cual. El navegador reensambla el H.264 y lo reproduce con Media
+// Source Extensions; el ESP32 no decodifica nada y usa memoria fija.
+//
+// La respuesta se escribe a mano sobre el socket de la peticion asincrona, en
+// vez de con httpd_resp_send_chunk: ese envia cada trozo en tres escrituras
+// (longitud, datos y CRLF) que pueden bloquearse. Cuando el envio bloqueaba, la
+// tarea dejaba de leer la camara, la cola de recepcion de lwIP retenia pbufs y
+// el envio no progresaba (medido: un solo trozo de 4 KB tardo 13,5 s). Aqui el
+// envio es no bloqueante: si el cliente no drena en unos segundos se corta el
+// directo en vez de dejar la camara sin leer.
+void camera_live_task(void* argument) {
+    CameraLiveContext* context = static_cast<CameraLiveContext*>(argument);
+    httpd_req_t* request = context->request;
+    const int fd = httpd_req_to_sockfd(request);
+
+    // Los paquetes se agrupan antes de enviarlos: un envio por paquete RTP
+    // genera decenas de segmentos TCP pequenos por segundo. El buffer es fijo
+    // y se reserva una sola vez: crecer un std::string a mitad de la captura
+    // abortaba el proceso (ESP-IDF compila sin excepciones) cuando el heap
+    // estaba fragmentado.
+    constexpr std::size_t batch_limit = 4096;
+    // Al principio se reservan 8 bytes para la linea hexadecimal de longitud
+    // del trozo ("1000\r\n") y al final van 2 bytes de CRLF.
+    constexpr std::size_t frame_prefix = 8;
+    constexpr std::size_t frame_suffix = 2;
+    constexpr std::size_t batch_capacity = frame_prefix + batch_limit + frame_suffix;
+    char* buffer = static_cast<char*>(heap_caps_malloc(batch_capacity, MALLOC_CAP_8BIT));
+    if (buffer == nullptr || fd < 0) {
+        httpd_resp_set_status(request, "500 Internal Server Error");
+        httpd_resp_send(request, "no_memory", HTTPD_RESP_USE_STRLEN);
+        httpd_req_async_handler_complete(request);
+        context->~CameraLiveContext();
+        heap_caps_free(context);
+        vTaskDelete(nullptr);
+        return;
+    }
+    {
+        const int nodelay = 1;
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+    }
+
+    std::size_t used = 0;
+    std::size_t sent_bytes = 0;
+    std::int64_t stalled_since = 0;
+    const std::int64_t stream_started = esp_timer_get_time();
+
+    // Envia todo, sin bloquear la tarea: si el socket no admite mas, espera
+    // como mucho 20 ms por hueco y como mucho 3 s seguidos de atasco.
+    const auto send_raw = [&](const char* data, std::size_t size) -> bool {
+        std::size_t sent = 0;
+        while (sent < size) {
+            const ssize_t written = send(fd, data + sent, size - sent, MSG_DONTWAIT);
+            if (written > 0) {
+                sent += static_cast<std::size_t>(written);
+                stalled_since = 0;
+                continue;
+            }
+            if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                if (stalled_since == 0) {
+                    stalled_since = esp_timer_get_time();
+                }
+                if (esp_timer_get_time() - stalled_since > 3000000) {
+                    return false;
+                }
+                fd_set writable;
+                FD_ZERO(&writable);
+                FD_SET(fd, &writable);
+                timeval timeout{};
+                timeout.tv_usec = 20000;
+                select(fd + 1, nullptr, &writable, nullptr, &timeout);
+                continue;
+            }
+            return false;
+        }
+        return true;
+    };
+
+    // Envia el trozo acumulado: linea hexadecimal, datos y CRLF en una sola
+    // escritura.
+    const auto flush = [&]() -> bool {
+        if (used == 0) {
+            return true;
+        }
+        char* cursor = buffer + frame_prefix;
+        *--cursor = '\n';
+        *--cursor = '\r';
+        std::size_t value = used;
+        do {
+            const unsigned digit = value & 0x0f;
+            *--cursor = static_cast<char>(digit < 10 ? '0' + digit : 'a' + digit - 10);
+            value >>= 4;
+        } while (value != 0);
+        buffer[frame_prefix + used] = '\r';
+        buffer[frame_prefix + used + 1] = '\n';
+        sent_bytes += used;
+        const std::size_t total =
+            static_cast<std::size_t>(buffer + frame_prefix + used + frame_suffix - cursor);
+        used = 0;
+        return send_raw(cursor, total);
+    };
+
+    static const char response_header[] = "HTTP/1.1 200 OK\r\n"
+                                          "Content-Type: application/octet-stream\r\n"
+                                          "Cache-Control: no-store\r\n"
+                                          "X-Content-Type-Options: nosniff\r\n"
+                                          "Transfer-Encoding: chunked\r\n"
+                                          "Connection: close\r\n"
+                                          "\r\n";
+
+    const esp_err_t stream_result =
+        send_raw(response_header, sizeof(response_header) - 1)
+            ? context->camera->stream_rtsp(
+                  context->url, context->user, context->password,
+                  [&](bool parameter_sets, const char* data, std::size_t size) {
+                      if (3 + size > batch_limit) {
+                          // No cabe en el marco: se descarta el paquete.
+                          return true;
+                      }
+                      if (used + 3 + size > batch_limit && !flush()) {
+                          return false;
+                      }
+                      buffer[frame_prefix + used++] = parameter_sets ? 0 : 1;
+                      buffer[frame_prefix + used++] = static_cast<char>((size >> 8) & 0xFF);
+                      buffer[frame_prefix + used++] = static_cast<char>(size & 0xFF);
+                      std::memcpy(buffer + frame_prefix + used, data, size);
+                      used += size;
+                      return used < batch_limit || flush();
+                  })
+            : ESP_FAIL;
+    flush();
+    send_raw("0\r\n\r\n", 5);
+    ESP_LOGI("http", "Camera live stream ended: %s (%u sent in %u ms)",
+             esp_err_to_name(stream_result), static_cast<unsigned>(sent_bytes),
+             static_cast<unsigned>((esp_timer_get_time() - stream_started) / 1000));
+    heap_caps_free(buffer);
+
+    httpd_req_async_handler_complete(request);
+    context->~CameraLiveContext();
+    heap_caps_free(context);
+    vTaskDelete(nullptr);
+}
+
+}  // namespace
+
+esp_err_t HttpServer::camera_live_handler(httpd_req_t* request) {
+    auto* server = static_cast<HttpServer*>(request->user_ctx);
+    if (server == nullptr) {
+        return ESP_FAIL;
+    }
+    if (!server->is_cameras_module_available()) {
+        return send_error(request, "403 Forbidden", "module_disabled",
+                          "La sección Cámaras está desactivada");
+    }
+
+    char query[320];
+    char raw_url[200];
+    if (httpd_req_get_url_query_str(request, query, sizeof(query)) != ESP_OK ||
+        httpd_query_key_value(query, "url", raw_url, sizeof(raw_url)) != ESP_OK) {
+        return send_error(request, "400 Bad Request", "invalid_parameters",
+                          "Falta la URL RTSP");
+    }
+    const std::optional<std::string> url = decode_uri_component(raw_url);
+    if (!url.has_value() || url->rfind("rtsp://", 0) != 0) {
+        return send_error(request, "400 Bad Request", "invalid_parameters",
+                          "La URL debe empezar por rtsp://");
+    }
+    std::string user;
+    std::string password;
+    char value[160];
+    if (httpd_query_key_value(query, "user", value, sizeof(value)) == ESP_OK) {
+        user = decode_uri_component(value).value_or("");
+    }
+    if (httpd_query_key_value(query, "password", value, sizeof(value)) == ESP_OK) {
+        password = decode_uri_component(value).value_or("");
+    }
+
+    // La conexion se desacopla de la tarea del servidor HTTP (que sigue
+    // atendiendo al panel) y el stream lo escribe una tarea propia.
+    httpd_req_t* async = nullptr;
+    if (httpd_req_async_handler_begin(request, &async) != ESP_OK) {
+        return send_error(request, "500 Internal Server Error", "stream_error",
+                          "No se pudo abrir el directo");
+    }
+    auto* context = static_cast<CameraLiveContext*>(
+        heap_caps_malloc(sizeof(CameraLiveContext), MALLOC_CAP_8BIT));
+    if (context == nullptr) {
+        httpd_resp_set_status(async, "500 Internal Server Error");
+        httpd_resp_send(async, "no_memory", HTTPD_RESP_USE_STRLEN);
+        httpd_req_async_handler_complete(async);
+        return ESP_OK;
+    }
+    new (context) CameraLiveContext{async, url.value(), user, password, &server->camera_};
+    // 5 KB de pila: la sesion RTSP guarda sus buffers en el heap.
+    if (xTaskCreate(camera_live_task, "camera-live", 5120, context, 5, nullptr) != pdPASS) {
+        context->~CameraLiveContext();
+        heap_caps_free(context);
+        httpd_resp_set_status(async, "500 Internal Server Error");
+        httpd_resp_send(async, "no_memory", HTTPD_RESP_USE_STRLEN);
+        httpd_req_async_handler_complete(async);
+        return ESP_OK;
+    }
+    return ESP_OK;
 }
 
 esp_err_t HttpServer::get_locale_handler(httpd_req_t* request) {
