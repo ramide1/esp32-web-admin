@@ -18,6 +18,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import gzip
 import sys
 import urllib.error
 import urllib.request
@@ -50,10 +51,9 @@ def read_dotenv_value(path: Path, key: str) -> str:
     return ""
 
 
-def publish_asset(base_url: str, relative: str, content: str, token: str) -> int:
+def publish_asset(base_url: str, relative: str, body: bytes, token: str) -> int:
     """Sube un recurso al dispositivo y devuelve el tamano publicado."""
     url = f"{base_url}/api/files/{relative}"
-    body = content.encode("utf-8")
     headers = {"Content-Type": "application/octet-stream"}
     if token:
         # Cabecera propia del panel: "Authorization" la reserva el proxy del
@@ -100,20 +100,30 @@ def main() -> int:
 
     assets = minified_assets(ASSETS_DIR)
     total = 0
+    compressed_total = 0
     for relative in ASSET_FILES:
         content = assets[relative]
+        body = content.encode("utf-8")
         original = (ASSETS_DIR / relative).stat().st_size
-        size = len(content.encode("utf-8"))
+        size = len(body)
         total += size
         saved = 100.0 - (size * 100.0 / original) if original else 0.0
+        # Copia comprimida: el servidor la sirve cuando el navegador admite
+        # gzip. Por el tunel SSH el texto viaja a pocos KB/s, asi que la
+        # diferencia entre 193 KB y 50 KB decide si el panel llega a cargar.
+        compressed = gzip.compress(body, mtime=0)
+        compressed_total += len(compressed)
         if arguments.dry_run:
-            print(f"{relative}: {original} B -> {size} B ({saved:.1f} % menos)")
+            print(f"{relative}: {original} B -> {size} B ({saved:.1f} % menos), "
+                  f"gzip {len(compressed)} B")
             continue
-        published = publish_asset(base_url, relative, content, token)
-        print(f"{relative}: {published} B publicados ({saved:.1f} % menos)")
+        published = publish_asset(base_url, relative, body, token)
+        publish_asset(base_url, relative + ".gz", compressed, token)
+        print(f"{relative}: {published} B publicados ({saved:.1f} % menos), "
+              f"gzip {len(compressed)} B")
 
     if not arguments.dry_run:
-        print(f"Total publicado: {total} B en {base_url}")
+        print(f"Total publicado: {total} B (+ {compressed_total} B comprimidos) en {base_url}")
     return 0
 
 

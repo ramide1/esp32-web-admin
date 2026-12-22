@@ -112,6 +112,11 @@ typedef struct {
     // Ultimo instante (esp_timer, microsegundos) en que el canal movio datos.
     // El bucle de reenvio lo usa para recuperar canales atascados.
     int64_t last_progress_us;
+    // Ya se aviso de que el canal no puede enviar por falta de ventana.
+    bool stall_reported;
+    // Bytes movidos en cada sentido (diagnostico del cierre).
+    uint32_t sent_bytes;
+    uint32_t received_bytes;
 } ssh_channel_t;
 
 typedef struct {
@@ -161,6 +166,12 @@ typedef struct {
     uint32_t forwarded_accepted;
     uint32_t forwarded_rejected;
     uint32_t forwarded_maximum_active;
+    // Tiempo acumulado bloqueado y numero de vueltas del bucle de reenvio.
+    uint32_t loop_iterations;
+    uint32_t select_timeouts;
+    uint64_t send_wait_us;
+    uint64_t receive_wait_us;
+    uint64_t forwarded_sent_bytes;
 } ssh_transport_t;
 
 // Mensajes del protocolo SSH.

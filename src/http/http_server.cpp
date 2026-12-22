@@ -313,8 +313,11 @@ void set_security_headers(httpd_req_t* request, bool module_document) {
         httpd_resp_set_hdr(request, "X-Frame-Options", "SAMEORIGIN");
     }
     httpd_resp_set_hdr(request, "Referrer-Policy", "no-referrer");
+    // "bluetooth" no es una feature reconocida por la Permissions-Policy (el
+    // navegador avisaba en consola y la ignoraba): Web Bluetooth no se limita
+    // desde esta cabecera. Solo se listan las que el navegador entiende.
     httpd_resp_set_hdr(request, "Permissions-Policy",
-                       "bluetooth=(self), geolocation=(), microphone=()");
+                       "geolocation=(), microphone=()");
 }
 
 esp_err_t send_json(httpd_req_t* request, const char* status, const cJSON* document) {
@@ -612,6 +615,42 @@ const char* content_type_for(const std::string& name) noexcept {
         return "font/woff2";
     }
     return "application/octet-stream";
+}
+
+// Comprueba si el cliente acepta una codificacion ("gzip") en su
+// "Accept-Encoding". Se descarta el caso explicito "gzip;q=0".
+bool encoding_accepted(httpd_req_t* request, std::string_view encoding) {
+    char header[160];
+    if (httpd_req_get_hdr_value_str(request, "Accept-Encoding", header, sizeof(header)) !=
+        ESP_OK) {
+        return false;
+    }
+    std::string value(header);
+    for (char& character : value) {
+        if (character >= 'A' && character <= 'Z') {
+            character = static_cast<char>(character - 'A' + 'a');
+        }
+    }
+    std::size_t position = value.find(encoding);
+    while (position != std::string::npos) {
+        std::size_t cursor = position + encoding.size();
+        while (cursor < value.size() && value[cursor] == ' ') {
+            ++cursor;
+        }
+        bool accepted = true;
+        if (cursor < value.size() && value[cursor] == ';') {
+            ++cursor;
+            while (cursor < value.size() && value[cursor] == ' ') {
+                ++cursor;
+            }
+            accepted = value.compare(cursor, 3, "q=0") != 0;
+        }
+        if (accepted) {
+            return true;
+        }
+        position = value.find(encoding, position + encoding.size());
+    }
+    return false;
 }
 
 // Cabecera "Content-Disposition" para descargar un fichero. El nombre se
@@ -962,7 +1001,10 @@ esp_err_t HttpServer::start(std::uint16_t port) {
     configuration.max_uri_handlers = 48;
     configuration.max_open_sockets = 5;
     configuration.recv_wait_timeout = 10;
-    configuration.send_wait_timeout = 10;
+    // El tunel SSH puede pasar segundos sin aceptar datos (su conexion TCP con
+    // pinggy es lenta e irregular): con 10 s el servidor abandonaba a mitad de
+    // respuesta y el navegador recibia el fichero truncado.
+    configuration.send_wait_timeout = 30;
     configuration.lru_purge_enable = true;
     configuration.keep_alive_enable = true;
     configuration.keep_alive_idle = 5;
@@ -2797,13 +2839,33 @@ esp_err_t HttpServer::send_static_file(httpd_req_t* request, const std::string& 
     // El fichero se lee entero con el almacenamiento bloqueado.
     const auto storage_guard = storage_.lock();
 
+    // Si el navegador admite gzip y existe la version comprimida, se sirve
+    // esa: el texto del panel encoge unas cuatro veces, y por el tunel SSH
+    // (unos pocos KB/s) eso decide si la pagina llega a cargar. La copia
+    // incrustada en el firmware no esta comprimida.
     FILE* file = nullptr;
     std::size_t file_size = 0;
-    const esp_err_t open_result = storage_.open_file(name, file, file_size);
+    bool compressed = false;
+    esp_err_t open_result = ESP_ERR_NOT_FOUND;
+    if (encoding_accepted(request, "gzip")) {
+        open_result = storage_.open_file(name + ".gz", file, file_size);
+        compressed = open_result == ESP_OK && file != nullptr;
+    }
+    if (!compressed) {
+        file = nullptr;
+        file_size = 0;
+        open_result = storage_.open_file(name, file, file_size);
+    }
 
     httpd_resp_set_type(request, content_type_for(name));
     httpd_resp_set_hdr(request, "Cache-Control", "no-cache");
     httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff");
+    // La respuesta depende de "Accept-Encoding": las caches no pueden
+    // reutilizarla para un cliente que no admite gzip.
+    httpd_resp_set_hdr(request, "Vary", "Accept-Encoding");
+    if (compressed) {
+        httpd_resp_set_hdr(request, "Content-Encoding", "gzip");
+    }
     // Los paquetes instalados por el usuario pueden llevar scripts en linea:
     // su politica de seguridad es la misma, pero sin esa restriccion.
     set_security_headers(request, name.starts_with("modules/"));

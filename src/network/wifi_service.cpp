@@ -199,6 +199,15 @@ esp_err_t WifiService::start() {
         return result;
     }
 
+    // Sin ahorro de energia: el panel siempre esta sirviendo y el modem sleep
+    // retrasa cada paquete hasta el siguiente beacon (100 ms). Con el ahorro
+    // activo el tunel movia ~8 KB/s y las respuestas grandes se atascaban
+    // hasta que el servidor HTTP abandonaba; el dispositivo va enchufado.
+    result = esp_wifi_set_ps(WIFI_PS_NONE);
+    if (result != ESP_OK) {
+        ESP_LOGW(tag, "Unable to disable Wi-Fi power save: %s", esp_err_to_name(result));
+    }
+
     // No se fija la politica regulatoria del dominio Wi-Fi: se deja el valor
     // por defecto de ESP-IDF (mundo), igual que el ejemplo de Arduino.
     running_.store(true, std::memory_order_release);

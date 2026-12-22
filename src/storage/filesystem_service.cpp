@@ -900,8 +900,15 @@ bool FileSystemService::is_protected_file(const std::string& path) noexcept {
         "js/app.js",
         "js/sweetalert2.all.min.js",
     };
+    // Las versiones comprimidas que publica el panel se sirven como si fueran
+    // el fichero original: tambien son del sistema.
+    std::string_view name(path);
+    constexpr std::string_view gzip_suffix = ".gz";
+    if (name.size() > gzip_suffix.size() && name.ends_with(gzip_suffix)) {
+        name.remove_suffix(gzip_suffix.size());
+    }
     for (const std::string_view candidate : protected_paths) {
-        if (path == candidate) {
+        if (name == candidate) {
             return true;
         }
     }

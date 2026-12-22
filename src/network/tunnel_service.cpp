@@ -81,11 +81,12 @@ esp_err_t TunnelService::start() {
 
     // La sesion de SSH hace ECDH, verifica la firma RSA del servidor y cifra
     // cada paquete. El marco de pila mas profundo es el del intercambio de
-    // claves (2,1 KB) mas el stack interno de mbedtls, asi que la tarea
-    // necesita 16 KB: con 8 KB el ESP32 detectaba un desbordamiento de pila
-    // durante el KEX y se reiniciaba.
+    // claves (2,1 KB) mas el stack interno de mbedtls. La marca de agua
+    // medida con 16 KB deja mas de 13 KB libres en el peor caso, asi que 12 KB
+    // siguen dejando margen (con 8 KB el ESP32 se reiniciaba durante el KEX)
+    // y devuelven 4 KB al heap.
     const BaseType_t result =
-        xTaskCreate(&TunnelService::task_entry, "ssh_tunnel", 16384, this, 4, &task_);
+        xTaskCreate(&TunnelService::task_entry, "ssh_tunnel", 12288, this, 4, &task_);
     if (result != pdPASS) {
         ESP_LOGE(tag, "Unable to create the tunnel task");
         task_ = nullptr;
