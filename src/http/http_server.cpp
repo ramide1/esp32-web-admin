@@ -2152,15 +2152,36 @@ esp_err_t HttpServer::module_action_handler(httpd_req_t* request) {
             break;
     }
 
-    JsonPointer response(cJSON_CreateObject(), &cJSON_Delete);
-    add_bool(response.get(), "ok", result.status == modules::InvokeStatus::Ok);
     if (result.status != modules::InvokeStatus::Ok) {
+        JsonPointer response(cJSON_CreateObject(), &cJSON_Delete);
+        add_bool(response.get(), "ok", false);
         add_string(response.get(), "error", result.error_code.c_str());
         add_string(response.get(), "message", result.error_message.c_str());
-    } else {
-        cJSON_AddRawToObject(response.get(), "result", result.data.c_str());
+        return send_json(request, status, response.get());
     }
-    return send_json(request, status, response.get());
+
+    // La respuesta correcta se envia por trozos: el resultado puede ser grande
+    // y copiarlo al arbol cJSON (mas su impresion) agotaba el heap con una
+    // simple respuesta ONVIF de 8 KB.
+    httpd_resp_set_status(request, status);
+    httpd_resp_set_type(request, "application/json; charset=utf-8");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff");
+    set_security_headers(request, false);
+    const char* data = result.data.empty() ? "null" : result.data.c_str();
+    const std::size_t data_size = result.data.empty() ? 4 : result.data.size();
+    constexpr char prefix[] = "{\"ok\":true,\"result\":";
+    esp_err_t sent = httpd_resp_send_chunk(request, prefix, sizeof prefix - 1);
+    if (sent == ESP_OK) {
+        sent = httpd_resp_send_chunk(request, data, data_size);
+    }
+    if (sent == ESP_OK) {
+        sent = httpd_resp_send_chunk(request, "}", 1);
+    }
+    if (sent != ESP_OK) {
+        return sent;
+    }
+    return httpd_resp_send_chunk(request, nullptr, 0);
 }
 
 esp_err_t HttpServer::get_locale_handler(httpd_req_t* request) {

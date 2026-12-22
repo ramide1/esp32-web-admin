@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // sdkconfig.h va primero: esp_http_client.h decide con la macro
@@ -15,6 +16,7 @@
 // devuelve las cabeceras de la respuesta.
 #include "sdkconfig.h"
 
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "mbedtls/base64.h"
@@ -85,6 +87,64 @@ std::string serialize(const cJSON* object) {
     cJSON_free(serialized);
     return result;
 }
+
+// Tamano exacto que ocupa un texto al escaparlo como cadena JSON.
+std::size_t json_escaped_size(std::string_view text) {
+    std::size_t size = 0;
+    for (const char raw : text) {
+        const unsigned char character = static_cast<unsigned char>(raw);
+        if (character == '"' || character == '\\' || character == '\b' || character == '\f' ||
+            character == '\n' || character == '\r' || character == '\t') {
+            size += 2;
+        } else if (character < 0x20) {
+            size += 6;
+        } else {
+            ++size;
+        }
+    }
+    return size;
+}
+
+void append_json_escaped(std::string& output, std::string_view text) {
+    for (const char raw : text) {
+        const unsigned char character = static_cast<unsigned char>(raw);
+        switch (character) {
+            case '"':
+                output += "\\\"";
+                break;
+            case '\\':
+                output += "\\\\";
+                break;
+            case '\b':
+                output += "\\b";
+                break;
+            case '\f':
+                output += "\\f";
+                break;
+            case '\n':
+                output += "\\n";
+                break;
+            case '\r':
+                output += "\\r";
+                break;
+            case '\t':
+                output += "\\t";
+                break;
+            default:
+                if (character < 0x20) {
+                    char escaped[7];
+                    std::snprintf(escaped, sizeof escaped, "\\u%04x", character);
+                    output += escaped;
+                } else {
+                    output += raw;
+                }
+                break;
+        }
+    }
+}
+
+// Tamano de un bloque en base64 (con relleno).
+std::size_t base64_size(std::size_t raw_size) { return ((raw_size + 2) / 3) * 4; }
 
 // Valida que el texto sea UTF-8: si no lo es, el JSON que se genera no lo
 // seria y el navegador no podria interpretarlo.
@@ -905,6 +965,27 @@ InvokeResult ModuleRuntime::invoke_http(const InstalledModule& module, const std
     std::size_t total = 0;
     bool truncated = false;
     char buffer[1024];
+    // Limite real de la respuesta que se devuelve en memoria: ademas del
+    // limite fijo, nunca se reserva mas de lo que el heap puede dar. ESP-IDF
+    // compila sin excepciones: un std::bad_alloc aborta el proceso, asi que
+    // hay que quedarse corto antes.
+    std::size_t inline_limit = maximum_in_memory_response_bytes;
+    if (!save_path.has_value()) {
+        const std::size_t available = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+        const std::size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+        constexpr std::size_t allocation_margin = 4096;
+        inline_limit = available > allocation_margin
+                           ? std::min<std::size_t>(inline_limit, available - allocation_margin)
+                           : 0;
+        // Reservar el tamano anunciado evita el crecimiento por duplicacion
+        // (que necesita el doble de memoria de la cuenta final). La reserva se
+        // limita al mayor bloque contiguo: reservar mas abortaria el proceso.
+        const std::int64_t announced = esp_http_client_get_content_length(client);
+        if (announced > 0 && largest > allocation_margin) {
+            payload.reserve(std::min<std::size_t>(static_cast<std::size_t>(announced),
+                                                  largest - allocation_margin));
+        }
+    }
     // Una respuesta HEAD no tiene cuerpo: leerlo bloquearia hasta el tiempo
     // de espera de la conexion.
     while (http_method != HTTP_METHOD_HEAD) {
@@ -918,7 +999,7 @@ InvokeResult ModuleRuntime::invoke_http(const InstalledModule& module, const std
             break;
         }
         if (!save_path.has_value()) {
-            if (payload.size() + static_cast<std::size_t>(read) > maximum_in_memory_response_bytes) {
+            if (payload.size() + static_cast<std::size_t>(read) > inline_limit) {
                 truncated = true;
                 break;
             }
@@ -980,29 +1061,70 @@ InvokeResult ModuleRuntime::invoke_http(const InstalledModule& module, const std
     }
 #endif
 
-    JsonPointer root(cJSON_CreateObject(), &cJSON_Delete);
-    cJSON_AddNumberToObject(root.get(), "status", status_code);
-    cJSON_AddNumberToObject(root.get(), "size", static_cast<double>(total));
-    cJSON_AddBoolToObject(root.get(), "truncated", truncated);
+    // El resultado se compone a mano en lugar de con cJSON: el arbol guarda
+    // una copia entera del cuerpo y la impresion final otra, y con una
+    // respuesta ONVIF de solo 7,8 KB el heap se agotaba (el modulo recibia
+    // "{}" en silencio). Aqui solo viven el cuerpo original y el JSON final,
+    // con la reserva exacta para que no haya realojos a mitad.
+    const cJSON* binary = cJSON_GetObjectItemCaseSensitive(params, "binary");
+    const bool use_base64 =
+        !save_path.has_value() && (cJSON_IsTrue(binary) || !is_valid_utf8(payload));
+    const std::size_t body_size = save_path.has_value()
+                                      ? 0
+                                      : (use_base64 ? base64_size(payload.size())
+                                                    : json_escaped_size(payload));
+    if (!save_path.has_value()) {
+        constexpr std::size_t allocation_margin = 2048;
+        if (payload.size() + body_size + allocation_margin >
+            heap_caps_get_free_size(MALLOC_CAP_8BIT)) {
+            return failure(InvokeStatus::Failed, "response_too_large",
+                           "La respuesta no cabe en memoria para devolverla en línea; use "
+                           "'save_as'");
+        }
+    }
+
+    std::string result;
+    result.reserve(192 + body_size);
+    result += "{\"status\":";
+    result += std::to_string(status_code);
+    result += ",\"size\":";
+    result += std::to_string(total);
+    result += ",\"truncated\":";
+    result += truncated ? "true" : "false";
     if (!content_type.empty()) {
-        cJSON_AddStringToObject(root.get(), "content_type", content_type.c_str());
+        result += ",\"content_type\":\"";
+        append_json_escaped(result, content_type);
+        result += '"';
     }
     if (save_path.has_value()) {
         // Si la respuesta no se pudo guardar, no se anuncia la ruta: el
         // modulo ve el estado HTTP y decide que hacer.
         if (usable) {
-            cJSON_AddStringToObject(root.get(), "saved_path", save_path->c_str());
+            result += ",\"saved_path\":\"";
+            append_json_escaped(result, *save_path);
+            result += '"';
         }
+    } else if (use_base64) {
+        result += ",\"body_base64\":\"";
+        const std::size_t offset = result.size();
+        result.resize(offset + body_size);
+        std::size_t written = 0;
+        if (mbedtls_base64_encode(reinterpret_cast<unsigned char*>(result.data() + offset),
+                                 body_size, &written,
+                                 reinterpret_cast<const unsigned char*>(payload.data()),
+                                 payload.size()) != 0) {
+            return failure(InvokeStatus::Failed, "http_error",
+                           "No se pudo codificar la respuesta");
+        }
+        result.resize(offset + written);
+        result += '"';
     } else {
-        const cJSON* binary = cJSON_GetObjectItemCaseSensitive(params, "binary");
-        const bool wants_binary = cJSON_IsTrue(binary);
-        if (wants_binary || !is_valid_utf8(payload)) {
-            cJSON_AddStringToObject(root.get(), "body_base64", base64_encode(payload).c_str());
-        } else {
-            cJSON_AddStringToObject(root.get(), "body", payload.c_str());
-        }
+        result += ",\"body\":\"";
+        append_json_escaped(result, payload);
+        result += '"';
     }
-    return success_with(serialize(root.get()));
+    result += '}';
+    return success_with(std::move(result));
 }
 
 InvokeResult ModuleRuntime::invoke_metrics(const InstalledModule& module, const std::string& action,
