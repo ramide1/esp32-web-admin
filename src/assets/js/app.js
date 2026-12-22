@@ -5434,37 +5434,33 @@
       video.className = "camera-preview";
       video.muted = true;
       video.playsInline = true;
-      video.src = source;
-      // Se espera a que el navegador cargue el fotograma: si el MP4 no se
-      // puede decodificar, el evento "error" lo dice en vez de dejar el
-      // recuadro en blanco en silencio.
-      const loaded = new Promise((resolve, reject) => {
-        video.addEventListener("loadeddata", resolve, { once: true });
-        // En algunos navegadores el primer fotograma llega con "canplay" y
-        // no con "loadeddata".
-        video.addEventListener("canplay", resolve, { once: true });
-        video.addEventListener(
-          "error",
-          () => {
-            // MediaError: 3 = error de decodificacion, 4 = formato no admitido.
-            const code = video.error?.code ?? 0;
-            reject(new Error(`${t("cameras_error_preview_decode")} (${codec}, ${code})`));
-          },
-          { once: true },
-        );
-        window.setTimeout(
-          () => reject(new Error(`${t("cameras_error_preview_decode")} (${codec}, timeout)`)),
-          8000,
-        );
-      });
+      video.preload = "auto";
       frame.replaceChildren(video);
-      try {
-        await video.play();
-      } catch (_error) {
-        // La politica de reproduccion automatica puede rechazar play(), pero
-        // el fotograma ya esta cargado y se queda visible.
+      video.src = source;
+      // La reproduccion no se espera: el fotograma se pinta con readyState 2
+      // aunque el navegador no llegue a arrancar la reproduccion (politica de
+      // autoplay). El error de play() no interesa.
+      video.play().catch(() => {});
+
+      // Se sondea readyState en vez de esperar solo eventos: un evento que
+      // llega antes de enganchar el listener (o que el navegador no emite)
+      // dejaba la vista previa esperando hasta el tiempo maximo.
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline && video.readyState < 2 && !video.error) {
+        await new Promise((resolve) => window.setTimeout(resolve, 200));
       }
-      await loaded;
+      if (video.error) {
+        // MediaError: 3 = error de decodificacion, 4 = formato no admitido.
+        throw new Error(`${t("cameras_error_preview_decode")} (${codec}, ${video.error.code})`);
+      }
+      if (video.readyState < 2) {
+        // readyState/networkState: 0-1 = sin datos o solo metadatos,
+        // networkState 3 = el navegador rechazo el origen en silencio.
+        throw new Error(
+          `${t("cameras_error_preview_decode")} (${codec}, timeout, ` +
+            `${video.readyState}/${video.networkState})`,
+        );
+      }
       return true;
     }
 
@@ -5818,6 +5814,34 @@
       }
     }
 
+    // Clic en el recuadro: la imagen se abre ampliada en un aviso (SweetAlert2
+    // ya cargado en el panel). Sin la biblioteca no se hace nada.
+    function enableFrameZoom(frame) {
+      frame.addEventListener("click", () => {
+        const media = frame.querySelector("img, video, canvas");
+        const swal = alertApi();
+        if (!media || !swal) return;
+        let enlarged = null;
+        if (media.tagName === "CANVAS") {
+          enlarged = document.createElement("img");
+          enlarged.src = media.toDataURL("image/png");
+        } else {
+          enlarged = media.cloneNode(true);
+          if (enlarged.tagName === "VIDEO") {
+            enlarged.controls = true;
+            enlarged.play().catch(() => {});
+          }
+        }
+        enlarged.className = "camera-zoom";
+        swal.fire({
+          html: enlarged,
+          width: "auto",
+          showConfirmButton: false,
+          showCloseButton: true,
+        });
+      });
+    }
+
     function renderCard(camera) {
       const card = document.createElement("article");
       card.className = "camera-card";
@@ -5838,6 +5862,7 @@
 
       const frame = document.createElement("div");
       frame.className = "camera-frame";
+      enableFrameZoom(frame);
       const placeholder = document.createElement("span");
       placeholder.className = "camera-frame-empty";
       placeholder.textContent = t("cameras_no_image");

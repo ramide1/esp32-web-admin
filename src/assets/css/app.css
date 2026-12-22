@@ -2783,7 +2783,7 @@ div.swal2-container .swal2-toast .swal2-icon {
 }
 
 .camera-frame {
-  min-height: 140px;
+  min-height: 220px;
   padding: 6px;
   display: grid;
   place-items: center;
@@ -2791,20 +2791,31 @@ div.swal2-container .swal2-toast .swal2-icon {
   border-radius: 10px;
   background: var(--bg);
   overflow: hidden;
+  cursor: zoom-in;
 }
 
 .camera-frame img {
   display: block;
   width: 100%;
-  max-height: 260px;
+  max-height: 420px;
   object-fit: contain;
 }
 
 .camera-preview {
   display: block;
   width: 100%;
-  max-height: 260px;
+  max-height: 420px;
   object-fit: contain;
+  background: #000;
+}
+
+/* Vista ampliada del recuadro de la camara (aviso de SweetAlert2). */
+.camera-zoom {
+  display: block;
+  max-width: 100%;
+  max-height: 72vh;
+  margin: 0 auto;
+  border-radius: 8px;
   background: #000;
 }
 
