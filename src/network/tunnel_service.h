@@ -27,6 +27,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "network/wifi_service.h"
+#include "ssh_client.h"
 
 namespace esp_admin::network {
 
@@ -52,6 +53,17 @@ struct TunnelSnapshot {
     // la interfaz lo muestra tal cual para poder diagnosticar.
     char last_error[32]{};
     std::uint32_t attempts{0};
+    // Canales reenviados: aceptados, rechazados, activos y maximo simultaneo.
+    // Son contadores de diagnostico (los actualiza la tarea del tunel).
+    std::uint32_t channels_accepted{0};
+    std::uint32_t channels_rejected{0};
+    std::uint32_t channels_active{0};
+    std::uint32_t channels_maximum_active{0};
+    // Desglose de los activos por lado que falta por cerrar.
+    std::uint32_t channels_remote_closed{0};
+    std::uint32_t channels_local_closed{0};
+    std::uint32_t channels_both_closed{0};
+    std::uint32_t channels_open{0};
 };
 
 // Nombre estable del estado ("connected", "reconnecting", ...). La API lo
@@ -108,6 +120,9 @@ private:
     std::atomic_bool stop_requested_{false};
     TaskHandle_t task_{nullptr};
     char remote_command_[remote_command_size_]{};
+    // Los escribe la tarea del tunel a traves del cliente SSH; snapshot() los
+    // copia para la API.
+    ssh_client_stats_t channel_stats_{};
 };
 
 }  // namespace esp_admin::network

@@ -103,6 +103,15 @@ CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
 # The device is addressed by IPv4 inside the LAN; IPv6 is not used.
 CONFIG_LWIP_IPV6=n
 
+# lwIP socket pool. Every HTTP connection proxied by the reverse tunnel uses
+# two sockets (the tunnel's outgoing one and the accepted one of the HTTP
+# server), on top of the listening socket and the SSH connection. The default
+# of 10 only fits three simultaneous tunnel connections; with a browser going
+# through the tunnel (it opens several connections at once) the extra ones are
+# refused. 14 leaves room for five proxied connections plus the scheduler's
+# outgoing client. Each connected socket still allocates its own heap.
+CONFIG_LWIP_MAX_SOCKETS=14
+
 # TLS trust anchors for the scheduled HTTP client and for the tunnel client.
 # The reduced "common" bundle (40 roots) saves about 50 KB of flash, but it
 # leaves out authorities used by Cloudflare (www.cloudflare.com, api.trycloudflare.com

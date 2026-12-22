@@ -131,7 +131,18 @@ esp_err_t TunnelService::stop() {
 
 TunnelSnapshot TunnelService::snapshot() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    return snapshot_;
+    TunnelSnapshot copy = snapshot_;
+    // Los contadores los escribe la tarea del tunel sin este mutex: cada campo
+    // es una palabra alineada, asi que la copia es siempre valida.
+    copy.channels_accepted = channel_stats_.accepted;
+    copy.channels_rejected = channel_stats_.rejected;
+    copy.channels_active = channel_stats_.active;
+    copy.channels_maximum_active = channel_stats_.maximum_active;
+    copy.channels_remote_closed = channel_stats_.active_remote_closed;
+    copy.channels_local_closed = channel_stats_.active_local_closed;
+    copy.channels_both_closed = channel_stats_.active_both_closed;
+    copy.channels_open = channel_stats_.active_open;
+    return copy;
 }
 
 void TunnelService::task_entry(void* argument) noexcept {
@@ -222,6 +233,7 @@ void TunnelService::run_loop() noexcept {
     client_config.local_port = config::http_port;
     client_config.timeout_ms = connection_timeout_ms_;
     client_config.stop_requested = &stop_requested_;
+    client_config.stats = &channel_stats_;
 
     std::uint32_t retry_delay_ms = initial_retry_ms_;
 

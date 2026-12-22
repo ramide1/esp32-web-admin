@@ -16,12 +16,17 @@
 #include <unistd.h>
 
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "ssh_transport.h"
 
 namespace {
 
 constexpr char tag[] = "ssh-client";
 constexpr uint32_t session_window_size = 8192;
+// La conexion local es loopback: si el servidor HTTP no acepta en 2 s, no va a
+// aceptar en 15. Un tiempo corto evita que la tarea del tunel quede bloqueada
+// por canal (y que mientras tanto no atienda los canales ya abiertos).
+constexpr uint32_t local_connect_timeout_ms = 2000;
 constexpr uint32_t forwarded_window_size = SSH_CHANNEL_BUFFER_SIZE;
 constexpr uint32_t local_max_packet = SSH_CHANNEL_BUFFER_SIZE;
 constexpr size_t url_line_capacity = 384;
@@ -479,6 +484,16 @@ void close_channel(ssh_channel_t* channel) {
     channel->active = false;
 }
 
+uint32_t forwarded_active_channels(const ssh_transport_t* transport) {
+    uint32_t active = 0;
+    for (const ssh_channel_t& channel : transport->channels) {
+        if (channel.active && channel.kind == SSH_CHANNEL_KIND_FORWARDED) {
+            ++active;
+        }
+    }
+    return active;
+}
+
 esp_err_t send_open_failure(ssh_transport_t* transport, uint32_t remote_id,
                             uint32_t reason, const char* description) {
     uint8_t message[192];
@@ -528,16 +543,24 @@ esp_err_t handle_forwarded_channel_open(ssh_transport_t* transport,
 
     ssh_channel_t* channel = allocate_channel(transport, SSH_CHANNEL_KIND_FORWARDED);
     if (channel == nullptr) {
+        transport->forwarded_rejected++;
         return send_open_failure(transport, remote_id, 4, "No channel slots available");
     }
     channel->remote_id = remote_id;
     channel->remote_window = remote_window;
     channel->remote_max_packet = remote_max_packet;
     channel->local_window = forwarded_window_size;
+    channel->last_progress_us = esp_timer_get_time();
 
-    channel->socket = connect_with_timeout(config->local_host, config->local_port,
-                                           config->timeout_ms);
+    channel->socket = connect_with_timeout(
+        config->local_host, config->local_port,
+        std::min(config->timeout_ms, local_connect_timeout_ms));
     if (channel->socket < 0) {
+        transport->forwarded_rejected++;
+        if (transport->forwarded_rejected <= 3 || transport->forwarded_rejected % 100 == 0) {
+            ESP_LOGW(tag, "The local HTTP server did not accept the forwarded channel (%u rejected)",
+                     static_cast<unsigned>(transport->forwarded_rejected));
+        }
         channel->active = false;
         return send_open_failure(transport, remote_id, 2, "Local HTTP server unavailable");
     }
@@ -561,7 +584,13 @@ esp_err_t handle_forwarded_channel_open(ssh_transport_t* transport,
     if (result != ESP_OK) {
         close_channel(channel);
     } else {
-        ESP_LOGI(tag, "Accepted forwarded HTTP channel %u", channel->local_id);
+        transport->forwarded_accepted++;
+        const uint32_t active = forwarded_active_channels(transport);
+        if (active > transport->forwarded_maximum_active) {
+            transport->forwarded_maximum_active = active;
+        }
+        ESP_LOGD(tag, "Accepted forwarded HTTP channel %u (%u active)",
+                 static_cast<unsigned>(channel->local_id), static_cast<unsigned>(active));
     }
     return result;
 }
@@ -651,6 +680,7 @@ esp_err_t handle_channel_data(ssh_transport_t* transport, url_reader* urls,
         return ESP_ERR_INVALID_RESPONSE;
     }
     channel->local_window -= static_cast<uint32_t>(data_length);
+    channel->last_progress_us = esp_timer_get_time();
 
     if (channel->kind == SSH_CHANNEL_KIND_SESSION) {
         consume_url_data(urls, data, data_length);
@@ -697,6 +727,7 @@ esp_err_t handle_window_adjust(ssh_transport_t* transport, const uint8_t* messag
         return ESP_ERR_INVALID_RESPONSE;
     }
     channel->remote_window += amount;
+    channel->last_progress_us = esp_timer_get_time();
     return ESP_OK;
 }
 
@@ -831,7 +862,59 @@ esp_err_t request_close_if_needed(ssh_transport_t* transport, ssh_channel_t* cha
 
 esp_err_t run_forwarding_loop(ssh_transport_t* transport,
                               const ssh_client_config_t* config, url_reader* urls) {
+    // Resumen periodico de canales: una linea cada 30 s en vez de una por
+    // canal. Una rafaga de aperturas saturaba el UART (y el propio log
+    // retrasaba la tarea del tunel); solo se escribe si algo ha cambiado.
+    constexpr int64_t summary_period_us = 30LL * 1000 * 1000;
+    // Un canal que no mueve datos en un minuto esta muerto: el servidor HTTP
+    // local ya lo habria cerrado o el cliente del otro lado ya no existe.
+    constexpr int64_t channel_idle_timeout_us = 60LL * 1000 * 1000;
+    int64_t last_summary_us = esp_timer_get_time();
+    uint32_t summarized_accepted = 0;
+    uint32_t summarized_rejected = 0;
+
     while (!has_stop_been_requested(config)) {
+        const int64_t now_us = esp_timer_get_time();
+        const uint32_t active_now = forwarded_active_channels(transport);
+        if (config->stats != nullptr) {
+            ssh_client_stats_t& stats = *config->stats;
+            stats.accepted = transport->forwarded_accepted;
+            stats.rejected = transport->forwarded_rejected;
+            stats.active = active_now;
+            stats.maximum_active = transport->forwarded_maximum_active;
+            stats.active_remote_closed = 0;
+            stats.active_local_closed = 0;
+            stats.active_both_closed = 0;
+            stats.active_open = 0;
+            for (const ssh_channel_t& channel : transport->channels) {
+                if (!channel.active || channel.kind != SSH_CHANNEL_KIND_FORWARDED) {
+                    continue;
+                }
+                if (channel.local_eof && channel.remote_eof) {
+                    stats.active_both_closed++;
+                } else if (channel.local_eof) {
+                    stats.active_local_closed++;
+                } else if (channel.remote_eof) {
+                    stats.active_remote_closed++;
+                } else {
+                    stats.active_open++;
+                }
+            }
+        }
+        if (now_us - last_summary_us >= summary_period_us &&
+            (transport->forwarded_accepted != summarized_accepted ||
+             transport->forwarded_rejected != summarized_rejected || active_now > 0)) {
+            last_summary_us = now_us;
+            summarized_accepted = transport->forwarded_accepted;
+            summarized_rejected = transport->forwarded_rejected;
+            ESP_LOGI(tag,
+                     "Forwarded channels: accepted=%u rejected=%u active=%u max_active=%u",
+                     static_cast<unsigned>(transport->forwarded_accepted),
+                     static_cast<unsigned>(transport->forwarded_rejected),
+                     static_cast<unsigned>(active_now),
+                     static_cast<unsigned>(transport->forwarded_maximum_active));
+        }
+
         fd_set read_set;
         fd_set write_set;
         FD_ZERO(&read_set);
@@ -901,6 +984,7 @@ esp_err_t run_forwarding_loop(ssh_transport_t* transport,
                                           channel.incoming + channel.incoming_offset,
                                           remaining, 0);
                 if (sent > 0) {
+                    channel.last_progress_us = now_us;
                     channel.incoming_offset += static_cast<size_t>(sent);
                     const esp_err_t adjusted = send_channel_window_adjust(
                         transport, &channel, static_cast<uint32_t>(sent));
@@ -940,6 +1024,7 @@ esp_err_t run_forwarding_loop(ssh_transport_t* transport,
                 }
                 const ssize_t received = recv(channel.socket, channel.pending, amount, 0);
                 if (received > 0) {
+                    channel.last_progress_us = now_us;
                     channel.pending_offset = 0;
                     channel.pending_length = static_cast<size_t>(received);
                 } else if (received == 0) {
@@ -971,11 +1056,32 @@ esp_err_t run_forwarding_loop(ssh_transport_t* transport,
                 if (sent != ESP_OK) {
                     return sent;
                 }
+                channel.last_progress_us = now_us;
                 channel.pending_offset += chunk;
             }
             if (channel.pending_offset == channel.pending_length) {
                 channel.pending_offset = 0;
                 channel.pending_length = 0;
+            }
+
+            // El cierre lo decide el lado local: si el servidor HTTP ya cerro
+            // su socket y no queda respuesta por enviar, el canal ha
+            // terminado aunque el servidor SSH no haya mandado su CLOSE.
+            // Esperar a los dos lados dejaba canales colgados para siempre (y
+            // con ellos el hueco y el socket del servidor HTTP). El id local
+            // no se reutiliza: los mensajes tardios del servidor para este
+            // canal se descartan sin confundirse con el siguiente.
+            const bool finished = channel.local_eof && channel.pending_length == 0;
+            // Red de seguridad: un canal parado durante un minuto (por
+            // ejemplo una conexion keep-alive ya muerta) ocupa un hueco que
+            // necesitan las conexiones nuevas.
+            const bool stalled = now_us - channel.last_progress_us >= channel_idle_timeout_us;
+            if (channel.active && (finished || stalled)) {
+                const esp_err_t closed = request_close_if_needed(transport, &channel);
+                close_channel(&channel);
+                if (closed != ESP_OK) {
+                    return closed;
+                }
             }
         }
     }

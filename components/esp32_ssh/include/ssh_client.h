@@ -27,6 +27,28 @@
 extern "C" {
 #endif
 
+// Contadores de diagnostico del reenvio de canales. Los escribe la tarea del
+// tunel y los lee la del servidor HTTP sin bloqueo: cada campo es un uint32_t
+// alineado (en el ESP32 la lectura y la escritura son atomicas), asi que la
+// foto puede mezclar dos instantes pero nunca esta corrupta. Sirve para
+// diagnosticar, no para decidir nada.
+typedef struct {
+    // Canales reenviados aceptados desde el ultimo arranque.
+    uint32_t accepted;
+    // Aperturas rechazadas (sin huecos libres o servidor local inaccesible).
+    uint32_t rejected;
+    // Canales reenviados activos ahora mismo.
+    uint32_t active;
+    // Maximo de canales activos a la vez desde el ultimo arranque.
+    uint32_t maximum_active;
+    // Desglose de los activos: que lado falta por cerrar. Un canal que no
+    // avanza en ninguno de estos grupos indica donde se atasca el cierre.
+    uint32_t active_remote_closed;  // el servidor cerro; falta el socket local
+    uint32_t active_local_closed;   // el socket local cerro; falta el servidor
+    uint32_t active_both_closed;    // EOF en los dos sentidos
+    uint32_t active_open;           // ninguno ha cerrado
+} ssh_client_stats_t;
+
 typedef struct {
     // Servidor SSH (por ejemplo "free.pinggy.io").
     const char *host;
@@ -57,6 +79,9 @@ typedef struct {
     // Puntero a una bandera opcional: si se activa, el tunel se cierra. La
     // bandera la escribe otra tarea, asi que es atomica.
     const std::atomic<bool>* stop_requested;
+
+    // Contadores opcionales de diagnostico (NULL si no se quieren).
+    ssh_client_stats_t *stats;
 } ssh_client_config_t;
 
 // Se llama cuando el servidor anuncia la URL publica del tunel.

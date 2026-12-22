@@ -3855,6 +3855,26 @@ esp_err_t HttpServer::send_tunnel_status(httpd_req_t* request) {
     add_string(root.get(), "url", snapshot.url);
     add_number(root.get(), "attempts", static_cast<double>(snapshot.attempts));
     add_string(root.get(), "last_error", snapshot.last_error);
+    // Canales reenviados: con max_active se ve cuantos conexiones simultaneas
+    // usa el trafico real y si rejected crece (huecos insuficientes).
+    add_number(root.get(), "channels_accepted",
+               static_cast<double>(snapshot.channels_accepted));
+    add_number(root.get(), "channels_rejected",
+               static_cast<double>(snapshot.channels_rejected));
+    add_number(root.get(), "channels_active",
+               static_cast<double>(snapshot.channels_active));
+    add_number(root.get(), "channels_max_active",
+               static_cast<double>(snapshot.channels_maximum_active));
+    // Desglose de los canales activos: remote_closed = el servidor cerro y
+    // falta el socket local; local_closed = al reves; both_closed = EOF en los
+    // dos sentidos; open = ninguno cerro.
+    add_number(root.get(), "channels_remote_closed",
+               static_cast<double>(snapshot.channels_remote_closed));
+    add_number(root.get(), "channels_local_closed",
+               static_cast<double>(snapshot.channels_local_closed));
+    add_number(root.get(), "channels_both_closed",
+               static_cast<double>(snapshot.channels_both_closed));
+    add_number(root.get(), "channels_open", static_cast<double>(snapshot.channels_open));
     return send_json(request, "200 OK", root.get());
 }
 

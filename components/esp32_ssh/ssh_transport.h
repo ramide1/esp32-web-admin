@@ -34,9 +34,12 @@
 extern "C" {
 #endif
 
-// Tamano maximo de la carga util de un paquete. El panel solo necesita
-// paquetes pequenos, asi que se limita muy por debajo del maximo del protocolo.
-#define SSH_MAX_PAYLOAD_SIZE 16384
+// Tamano maximo de la carga util de un paquete. El mayor paquete que puede
+// mandar el servidor es un CHANNEL_DATA del canal de sesion: la ventana que se
+// anuncia alli (8192) mas la cabecera del mensaje (9). El resto (KEX, claves y
+// firmas) cabe de sobra. Ajustarlo a la ventana real ahorra ~8 KB de heap
+// frente al maximo generico de 16 KB.
+#define SSH_MAX_PAYLOAD_SIZE (8192 + 256)
 
 // Tamano maximo de un paquete completo (longitud + relleno).
 #define SSH_MAX_PACKET_SIZE (SSH_MAX_PAYLOAD_SIZE + 256)
@@ -70,8 +73,11 @@ extern "C" {
 // Tamano maximo de una firma RSA.
 #define SSH_SIGNATURE_SIZE 1024
 
-// Numero maximo de tuneles simultaneos (canales "forwarded-tcpip").
-#define SSH_MAX_CHANNELS 4
+// Numero maximo de canales SSH: uno es el de sesion y el resto son conexiones
+// "forwarded-tcpip" simultaneas. Coincide con "max_open_sockets" del servidor
+// HTTP (5): un navegador abre varias conexiones a la vez y con menos huecos se
+// rechazan y el navegador ve la conexion cortada.
+#define SSH_MAX_CHANNELS 6
 
 // Buffer de datos pendientes de enviar al servidor por canal.
 #define SSH_CHANNEL_BUFFER_SIZE 1024
@@ -103,6 +109,9 @@ typedef struct {
     bool remote_eof_forwarded;
     bool close_sent;
     bool active;
+    // Ultimo instante (esp_timer, microsegundos) en que el canal movio datos.
+    // El bucle de reenvio lo usa para recuperar canales atascados.
+    int64_t last_progress_us;
 } ssh_channel_t;
 
 typedef struct {
@@ -145,6 +154,13 @@ typedef struct {
 
     ssh_channel_t channels[SSH_MAX_CHANNELS];
     uint32_t next_local_channel_id;
+
+    // Contadores de diagnostico de los canales reenviados: el bucle de reenvio
+    // los resume periodicamente en el log en vez de escribir una linea por
+    // canal (una rafaga de canales saturaba el UART).
+    uint32_t forwarded_accepted;
+    uint32_t forwarded_rejected;
+    uint32_t forwarded_maximum_active;
 } ssh_transport_t;
 
 // Mensajes del protocolo SSH.
