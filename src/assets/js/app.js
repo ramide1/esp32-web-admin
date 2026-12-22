@@ -4350,6 +4350,14 @@
       error.code = "module_disabled";
       throw error;
     }
+    // Sin token tampoco: el firmware responde 401 y cada sondeo dejaría un
+    // error en la consola del navegador.
+    if (state.authenticationRequired && !state.token) {
+      const error = new Error(t("token_required"));
+      error.status = 401;
+      error.code = "unauthorized";
+      throw error;
+    }
     const payload = await requestJson(`/api/modules/${encodeURIComponent(moduleId)}/invoke`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -7916,7 +7924,9 @@
     loadHealth().catch(() => {
       renderDeviceOffline("no_response_short");
     });
-    if (isModuleEnabled("metrics")) {
+    // Las metricas son de la API protegida: sin token solo se acumularian
+    // errores 401 en la consola cada 5 s.
+    if (isModuleEnabled("metrics") && (!state.authenticationRequired || state.token)) {
       loadMetrics().catch(() => {});
     }
   }, 5000);
