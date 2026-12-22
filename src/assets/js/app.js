@@ -6686,11 +6686,29 @@
       if (nodes.service) nodes.service.textContent = SERVICE_UUID;
       if (nodes.chunk) nodes.chunk.textContent = `${DEFAULT_CHUNK_BYTES} B`;
 
-      const cached = await loadCache();
-      if (cached) {
-        renderDeviceStatus(cached);
+      // El listado dice que documentos existen: leer uno que todavia no esta
+      // guardado seria un 404 que el navegador apunta en la consola aunque el
+      // codigo lo maneje.
+      let documents = [];
+      try {
+        const listed = await invokeNative(MODULE_ID, "storage.list", {});
+        documents = Array.isArray(listed?.files)
+          ? listed.files.map((file) => String(file?.name || ""))
+          : [];
+      } catch (_error) {
+        // Sin listado se intenta leer igualmente: el 404 se maneja.
+        documents = [CACHE_FILE, PLAYLIST_FILE];
       }
-      await loadPlaylist();
+
+      if (documents.includes(CACHE_FILE)) {
+        const cached = await loadCache();
+        if (cached) {
+          renderDeviceStatus(cached);
+        }
+      }
+      if (documents.includes(PLAYLIST_FILE)) {
+        await loadPlaylist();
+      }
       await checkRequirements();
       await refreshStatus();
     }
