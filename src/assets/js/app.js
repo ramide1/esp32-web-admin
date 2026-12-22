@@ -719,6 +719,7 @@
       cameras_preview_action: "Vista previa",
       cameras_status_preview: "Capturando un fotograma de {name}…",
       cameras_status_preview_done: "Vista previa de {name} lista ({size}).",
+      cameras_status_preview_snapshot: "Este navegador no puede decodificar el vídeo; se muestra una instantánea de {name}.",
       cameras_error_preview_failed: "No se pudo capturar el fotograma",
       cameras_error_preview_decode: "El navegador no puede decodificar el fotograma H.264",
       cameras_preview_unsupported: "Este navegador no admite la vista previa H.264",
@@ -1302,6 +1303,7 @@
       cameras_preview_action: "Preview",
       cameras_status_preview: "Capturing a frame from {name}…",
       cameras_status_preview_done: "Preview of {name} is ready ({size}).",
+      cameras_status_preview_snapshot: "This browser cannot decode the video; a snapshot of {name} is shown instead.",
       cameras_error_preview_failed: "The frame could not be captured",
       cameras_error_preview_decode: "The browser cannot decode the H.264 frame",
       cameras_preview_unsupported: "This browser does not support the H.264 preview",
@@ -1885,6 +1887,7 @@
       cameras_preview_action: "Pré-visualização",
       cameras_status_preview: "A capturar um fotograma de {name}…",
       cameras_status_preview_done: "Pré-visualização de {name} pronta ({size}).",
+      cameras_status_preview_snapshot: "Este navegador não consegue descodificar o vídeo; mostra-se um instantâneo de {name}.",
       cameras_error_preview_failed: "Não foi possível capturar o fotograma",
       cameras_error_preview_decode: "O navegador não consegue descodificar o fotograma H.264",
       cameras_preview_unsupported: "Este navegador não suporta a pré-visualização H.264",
@@ -5416,8 +5419,9 @@
     async function showNativePreview(frame, sps, pps, slices, width, height) {
       if (typeof URL.createObjectURL !== "function") return false;
       const video = document.createElement("video");
+      const codec = avcCodecString(sps);
       const canPlay = typeof video.canPlayType === "function" &&
-        video.canPlayType(`video/mp4; codecs="${avcCodecString(sps)}"`);
+        video.canPlayType(`video/mp4; codecs="${codec}"`);
       if (!canPlay) return false;
 
       const source = URL.createObjectURL(
@@ -5436,14 +5440,21 @@
       // recuadro en blanco en silencio.
       const loaded = new Promise((resolve, reject) => {
         video.addEventListener("loadeddata", resolve, { once: true });
+        // En algunos navegadores el primer fotograma llega con "canplay" y
+        // no con "loadeddata".
+        video.addEventListener("canplay", resolve, { once: true });
         video.addEventListener(
           "error",
-          () => reject(new Error(t("cameras_error_preview_decode"))),
+          () => {
+            // MediaError: 3 = error de decodificacion, 4 = formato no admitido.
+            const code = video.error?.code ?? 0;
+            reject(new Error(`${t("cameras_error_preview_decode")} (${codec}, ${code})`));
+          },
           { once: true },
         );
         window.setTimeout(
-          () => reject(new Error(t("cameras_error_preview_decode"))),
-          5000,
+          () => reject(new Error(`${t("cameras_error_preview_decode")} (${codec}, timeout)`)),
+          8000,
         );
       });
       frame.replaceChildren(video);
@@ -5564,10 +5575,33 @@
       }
       if (failure || !painted) {
         console.error("camera preview decode failed", failure);
-        throw new Error(t("cameras_error_preview_decode"));
+        const detail = failure?.message ? ` (${failure.message})` : "";
+        throw new Error(t("cameras_error_preview_decode") + detail);
       }
 
       frame.replaceChildren(canvas);
+    }
+
+    // Respaldo cuando el navegador no puede decodificar H.264: se pide una
+    // instantanea JPEG por ONVIF (GetSnapshotUri) y se devuelve como URL de
+    // datos. Cadena vacia si la camara no la entrega.
+    async function fetchSnapshotPreview(camera) {
+      if (camera.type !== "onvif") return "";
+      const session = sessions.get(camera.id) || {};
+      const services = session.services || (await loadServices(camera));
+      const profiles = session.profiles || (await loadProfiles(camera, services));
+      sessions.set(camera.id, { ...session, services, profiles });
+      for (const profile of profiles) {
+        const uri = await getSnapshotUri(camera, services, profile.token);
+        if (!uri) continue;
+        const saved = await downloadImage(
+          camera,
+          uri,
+          `${slugify(camera.name || camera.url)}-${Date.now()}.jpg`,
+        );
+        return await fetchNativeAsset(saved);
+      }
+      return "";
     }
 
     function infoGrid(entries) {
@@ -5883,20 +5917,23 @@
         actions.append(
           actionButton(t("cameras_preview_action"), async (event) => {
             const button = event.currentTarget;
-            // La comprobacion va antes de capturar: si el navegador no puede
-            // decodificar H.264, el ESP32 no debe gastar 2-4 s y un fichero
-            // en flash para nada. WebCodecs solo existe en contextos seguros,
-            // pero el decodificador nativo de <video> tambien sirve.
-            if (typeof VideoDecoder === "undefined" && !canPlayNativeVideo()) {
-              const unavailable = previewUnavailableReason();
-              showFrameError(frame, unavailable);
-              setStatus(unavailable, "error");
-              return;
-            }
+            // Si el navegador no puede decodificar H.264, el ESP32 no debe
+            // gastar 2-4 s y un fichero en flash para nada: se intenta al
+            // menos la instantanea JPEG de la camara. WebCodecs solo existe
+            // en contextos seguros, pero el decodificador nativo de <video>
+            // tambien sirve.
+            const canDecode = typeof VideoDecoder !== "undefined" || canPlayNativeVideo();
             button.disabled = true;
             setStatus(t("cameras_status_preview", { name: camera.name }));
             let capturePath = "";
             try {
+              if (!canDecode) {
+                const snapshot = await fetchSnapshotPreview(camera);
+                if (!snapshot) throw new Error(previewUnavailableReason());
+                showImage(frame, snapshot);
+                setStatus(t("cameras_status_preview_snapshot", { name: camera.name }), "ok");
+                return;
+              }
               const uri = await resolveStreamUri(camera);
               const result = await invokeNative(MODULE_ID, "camera.capture", {
                 url: uri,
@@ -5916,8 +5953,16 @@
                 "ok",
               );
             } catch (error) {
-              showFrameError(frame, error?.message);
-              setStatus(error?.message || t("cameras_error_preview_failed"), "error");
+              // El navegador puede aceptar el MP4 y fallar al decodificarlo:
+              // si la camara entrega una instantanea, se muestra al menos eso.
+              const snapshot = await fetchSnapshotPreview(camera).catch(() => "");
+              if (snapshot) {
+                showImage(frame, snapshot);
+                setStatus(t("cameras_status_preview_snapshot", { name: camera.name }), "ok");
+              } else {
+                showFrameError(frame, error?.message);
+                setStatus(error?.message || t("cameras_error_preview_failed"), "error");
+              }
             } finally {
               // El fotograma ya esta (o no) en el navegador: la captura se
               // borra siempre para no ocupar espacio entre previsualizaciones.
